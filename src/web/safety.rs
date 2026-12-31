@@ -770,8 +770,25 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
     log.truncate(200);
     let ports = crate::offsite::OpenPorts::read(env.paths)
         .map(|p| json!({"at": p.at, "checked": p.checked, "v4": p.v4, "v6": p.v6}));
+    // Only of the addresses somebody is held for (V-707).
+    let cities = super::city::Cities::open(&env.paths.root().join(super::city::FILE)).map(|c| {
+        let listed = |list: &Option<Vec<Vec<Value>>>, at: usize| {
+            let rows = list.iter().flatten();
+            rows.filter_map(|r| r.get(at)?.as_str().map(str::to_owned))
+                .collect::<Vec<_>>()
+        };
+        let mut ips = listed(&bans, 0);
+        ips.extend(listed(&blocked, 2));
+        ips.extend(listed(&nextcloud, 0));
+        let seen = noticed.iter().flatten();
+        ips.extend(seen.filter_map(|r| r.get(0)?.as_str().map(str::to_owned)));
+        let found = ips
+            .into_iter()
+            .filter_map(|ip| c.of(&ip).map(|city| (ip, city)));
+        found.collect::<std::collections::BTreeMap<_, _>>()
+    });
     Ok(json!({
-        "bans": bans, "noticed": noticed, "nextcloud": nextcloud, "blocked": blocked, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
+        "cities": cities, "bans": bans, "noticed": noticed, "nextcloud": nextcloud, "blocked": blocked, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
         "days": days, "ports": ports, "wanted": env.settings.ports, "log": log,
         "service": super::logins::read(env, country),
     }))

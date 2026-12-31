@@ -8,8 +8,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - Nothing to do.
 
+### New
+
+- **Cockpit:** under "Network", "Details": a chart of what has added up in the time shown, received and sent (V-713).
+- **Cockpit:** "Security" shows the city of an address, read on the server from the database of CrowdSec; no address is sent to anybody (V-707).
+
 ### Changed
 
+- **Cockpit:** the sum under a chart of traffic or disks is of the time shown and moves with it, no longer since the start of the server (V-712).
+- **Cockpit:** requests and the slowest answers also show in the ranges up to one hour, in steps of five minutes (V-710).
 - **Cockpit:** an action that needs a fresh unlock leads straight to it and runs when you are back, without a second click (V-705).
 - **Cockpit:** "Security" shows one dense table of everything blocked or noticed, by CrowdSec, the login service and Nextcloud: blocked first, with origin, reason, requests, times and the button to unblock; a tap on an address shows what it asked (V-703, V-706).
 - **Cockpit:** what a container exchanged with the outside is no longer counted; the counting table is made anew (V-702).
@@ -20,6 +27,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Internal
 
+- **Build:** the long run of the scenarios before a release is split over two machines (V-708).
 - **Build:** Rust 1.101.0, newer libraries (rusqlite, sha2, signal-hook, flate2 and others) and install tool (V-709).
 
 ## 0.54.0 (2026-12-31)

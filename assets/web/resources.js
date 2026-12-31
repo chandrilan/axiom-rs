@@ -24,6 +24,8 @@ const CHARTS = [
   ['queue', 'Queue depth', v => fix(v, v < 10 ? 2 : 0), per_volume('queue')],
   ['wait', 'Time for one read or write', v => fix(v, v < 10 ? 1 : 0) + ' ms', per_volume('await')],
   ['net', 'Network to the outside', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
+  // What has added up in the time shown (V-713).
+  ['netsum', 'Network, added up', size, [['sum.net.in', 'Received', '--line2'], ['sum.net.out', 'Sent out', '--traffic']]],
   // Only split by container or project: it has no line of the server.
   ['netc', 'Network of the containers', rate, []],
   // From the counting table of AXIOM in the firewall (V-674).
@@ -31,7 +33,7 @@ const CHARTS = [
   ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--line1']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
   ['fans', 'Fans', v => num(Math.round(v)) + ' rpm', 'fan.'],
-  // Only the ranges of the last day have these two: at the end, so that no other chart moves.
+  // Only the ranges up to a day have these two: at the end, so that no other chart moves.
   ['req', 'Requests', v => num(Math.round(v)), [['req', 'Requests', '--traffic'], ['req.bad', 'Failed', '--bad']]],
   ['slow', 'Slowest 5 % of answers', v => num(Math.round(v)) + ' ms', [['req.slow', 'Slowest 5 % of answers', '--needs']]],
 ];
@@ -41,7 +43,7 @@ const CHARTS = [
 const AREAS = [
   ['Processor', 'cpu', ['psi', 'load']],
   ['RAM', 'mem', ['swap']],
-  ['Network', 'net', ['netsplit', 'netc', 'req', 'slow']],
+  ['Network', 'net', ['netsum', 'netsplit', 'netc', 'req', 'slow']],
   ['Disks', 'volio', ['busy', 'wait', 'queue', 'iotime', 'disk']],
   ['Space used', 'use', []],
   ['Temperature', 'temp', ['sensors', 'fans']],
@@ -57,6 +59,7 @@ const HELP = {
   swap: 'RAM contents moved out to disk. A little is normal; if it grows and waiting for RAM rises, there is too little RAM.',
   load: 'How many tasks run or wait for a core or a disk, on average. Above the number of cores, tasks queue up.',
   disk: 'What all disks together read and write per second.',
+  netsum: 'Everything received and sent since the left edge, added up: the curve rises with what goes through.',
   volio: 'What each disk reads and writes per second; behind "Details" also how much in all since the start of the server. For a mirror both disks count: a write goes to both.',
   use: 'How full each disk is.',
   busy: 'The share of the time in which a disk had something to read or write. Near 100 % it is the bottleneck. Of a mirror the busier disk counts.',
@@ -138,7 +141,18 @@ const moveTo = from => {
 };
 
 // The chosen range as { start, step, n, avg, max }.
-const view = () => {
+const view = () => added(ranged());
+// The rates of the network, summed up from the first moment shown.
+const added = v => {
+  if (!v) return v;
+  for (const key of ['net.in', 'net.out']) {
+    const line = v.avg[key]; if (!line || !known(line).length) continue;
+    let all = 0;
+    v.avg['sum.' + key] = line.map(x => x === null || x === undefined ? null : all += x * v.step);
+  }
+  return v;
+};
+const ranged = () => {
   let v;
   if (since !== null && WINDOWS[span]) {
     if (old?.url !== address_()) return null;
@@ -150,6 +164,7 @@ const view = () => {
     v = seconds(SHORT[span]);
     if (!v) return null;
     without(v);
+    requests(v);
   } else {
     const whole = OF_DAY[span] ? near?.day : span === 'week' ? far?.week : far?.days;
     if (!whole) return null;
@@ -293,8 +308,10 @@ const save = () => {
 const requests = v => {
   const T = AX.ui.data()?.traffic; if (!T) return;
   const n = Array(v.n).fill(null), bad = Array(v.n).fill(null), slow = Array(v.n).fill(null), at = t => Math.floor((t - v.start) / v.step);
-  for (const b of T.bins) { const i = at(b[0]); if (i >= 0 && i < v.n) { n[i] = (n[i] || 0) + b[1]; bad[i] = (bad[i] || 0) + b[2] } }
-  for (const [t, q] of Object.entries(T.slow)) { const i = at(+t); if (i >= 0 && i < v.n && q[1] !== null) slow[i] = Math.max(slow[i] || 0, q[1]) }
+  // A value of five minutes counts for every finer step inside it.
+  const each = (t, set) => { for (let i = Math.max(0, at(t)); i < v.n && v.start + i * v.step < t + 300; i++) set(i) };
+  for (const b of T.bins) each(b[0], i => { n[i] = (n[i] || 0) + b[1]; bad[i] = (bad[i] || 0) + b[2] });
+  for (const [t, q] of Object.entries(T.slow)) if (q[1] !== null) each(+t, i => { slow[i] = Math.max(slow[i] || 0, q[1]) });
   Object.assign(v.avg, { req: n, 'req.bad': bad, 'req.slow': slow });
 };
 // The same hours one day or one week earlier, from the hours of two weeks.
@@ -416,8 +433,8 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     note = id === 'netc' && shownWay !== 'net' ? tr(shownWay === 'rx' ? 'Received' : 'Sent out') : BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
-  // What has moved since the start of the server, where the chart is of that.
-  if (!note && id !== 'volio') note = shown.filter(l => near?.boot?.[l[0]] !== undefined).map(l => `${tr(l[1])} ${size(near.boot[l[0]])}`).join(' · ').replace(/^./, x => tr('Since the start') + ': ' + x);
+  // What moved in the time shown, where the chart is of rates (V-712).
+  if (!note && unit === rate && id !== 'volio') note = shown.map(l => { const of = (v.raw || v).avg[l[0]], some = of && known(of); return some?.length && `${tr(l[1])} ${size(sum(some, x => x) * (v.raw || v).step)}` }).filter(Boolean).join(' · ').replace(/^./, x => tr('In the time shown') + ': ' + x);
   if (k && chosen) { const one = users(v, k, by).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
   // The scale follows the areas and lines alone: a higher dashed peak leaves
   // the picture at the top (V-487).

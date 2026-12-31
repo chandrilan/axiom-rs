@@ -80,6 +80,8 @@ const entries = S => {
   }
   return [...all.values()].sort((a, b) => !a.by.length - !b.by.length || b.last - a.last);
 };
+// The city of an address, [English, German].
+const town = (S, ip) => S.cities?.[ip]?.[AX.lang.startsWith('de') ? 1 : 0] || '';
 let only = 'all', by = 'reason', every = false;
 const open = new Set();
 const HEAD = ['Address or user', 'From', 'Blocked by', 'Why', 'Requests', 'Last seen', 'Until', ''];
@@ -94,7 +96,7 @@ const locks = S => {
     const is = open.has(e.key), reasons = [...e.why].join(', ');
     return [h('tr', { class: e.by.length ? 'held' : '' },
       h('td', {}, e.more.length ? h('button', { 'data-cs': e.key, 'data-k': 'ip:' + e.key, 'aria-expanded': String(is) }, raw(e.key)) : raw(e.key), e.user && h('small', {}, ' ' + tr('User'))),
-      h('td', {}, raw(from(e.c)), e.net && h('small', {}, raw(' ' + e.net))),
+      h('td', {}, raw(from(e.c) + (town(S, e.key) ? ', ' + town(S, e.key) : '')), e.net && h('small', {}, raw(' ' + e.net))),
       h('td', {}, e.by.length ? e.by.map(b => h('div', {}, tr(b.who))) : '–'),
       h('td', { class: 'why', title: reasons }, raw(reasons)),
       h('td', {}, e.n ? num(e.n) : ''),

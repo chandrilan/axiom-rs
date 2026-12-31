@@ -396,6 +396,8 @@ After switching it on: `sudo axiom setup --enable-timers`. An access log called 
 
 ### Security
 
+"Security" also names the city of an address, read from `/var/lib/crowdsec/data/GeoLite2-City.mmdb` where CrowdSec is installed on the host; without the file only the country shows.
+
 A block can be lifted on the page: of CrowdSec (`cscli decisions delete --ip`) and of a running Authelia 4.39 or newer (`authelia storage bans`). Like every action it wants an unlock within the last hour and is noted in the history.
 
 The page reads what is there already: `cscli decisions list` (without the list of the community), the bans of Authelia, the journal of `sshd` and of the second lock (`journalctl`, every five minutes), and the commands by hand from the history. Names that strangers tried over SSH are never kept, because people type passwords there; addresses of strangers are shortened after 90 days.

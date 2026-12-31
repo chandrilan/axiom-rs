@@ -16,7 +16,9 @@
 #
 # Scenario 8 also needs sshd, btrfs-progs and tc.
 #
-# Usage: AXIOM_REAL_TESTS=throwaway-machine scripts/real-tests.sh PATH_TO_AXIOM
+# Usage: AXIOM_REAL_TESTS=throwaway-machine scripts/real-tests.sh PATH_TO_AXIOM [PART]
+# PART splits the run over two machines (V-708): "updates" runs the scenarios
+# 3 to 6, "rest" all others. Without it, all run.
 set -uo pipefail
 
 [[ "${AXIOM_REAL_TESTS:-}" == throwaway-machine ]] || {
@@ -29,6 +31,10 @@ for path in /etc/axiom /var/lib/axiom /mnt/data-backup /mnt/data-raid; do
 done
 [[ -x "${1:-}" ]] || { echo "Usage: $0 PATH_TO_AXIOM" >&2; exit 2; }
 install -m 0755 "$1" /usr/local/bin/axiom
+PART=${2:-all}
+[[ $PART == all || $PART == updates || $PART == rest ]] || { echo "No such part: $PART" >&2; exit 2; }
+# wanted PART: whether its scenarios run now.
+wanted() { [[ $PART == all || $PART == "$1" ]]; }
 
 WORK=$(mktemp -d)
 STACK=/opt/docker/web
@@ -140,6 +146,11 @@ printf 'BORG_PASSPHRASE = "%s"\nMATRIX_TOKEN = "throwaway-token"\n' "$BORG_PASSP
 chmod 600 /etc/axiom/*.toml
 check "the configuration is valid" run validate axiom check --config || show validate
 
+# The waits for the broken images below are most of the run: shorter pauses
+# between the rounds, the same rounds and the same rules.
+export AXIOM_SETTLE_SECONDS=3
+
+if wanted rest; then
 # --- 1 ------------------------------------------------------------------------
 say "1. Backup and restore with real Borg"
 check "the backup succeeds" run backup1 axiom backup run
@@ -248,11 +259,10 @@ kill "$aio_host"; wait "$aio_host" 2>/dev/null
 sed -i '/^AIO_OWN_BACKUP/d' /etc/axiom/config.toml
 rm -f /var/lib/axiom/last-successful-aio-backup
 docker rm -f nextcloud-aio-mastercontainer nextcloud-aio-nextcloud nextcloud-aio-apache nextcloud-aio-database >/dev/null
+fi
 
+if wanted updates; then
 # --- 3 ------------------------------------------------------------------------
-# The waits for the broken images below are most of the run: shorter pauses
-# between the rounds, the same rounds and the same rules.
-export AXIOM_SETTLE_SECONDS=3
 say "3. A new image that does not start is put back"
 build two '["sh","-c","exit 1"]'
 check "the pull succeeds" run pull axiom updates pull || show pull
@@ -382,7 +392,9 @@ check "the service is back with Docker" runs
 
 say "Messages of scenario 6"
 cut -c1-600 "$WORK/matrix.log"
+fi
 
+if wanted rest; then
 # --- 7 ------------------------------------------------------------------------
 say "7. An offsite session is killed in the middle"
 EXPORT=/srv/axiom-offsite-export
@@ -657,6 +669,7 @@ systemctl reset-failed
 job storage-apt updates run --only system
 job nightly nightly
 check "the service runs" runs
+fi
 
 if [[ $failed -gt 0 ]]; then
   say "$failed check(s) failed; the end of every log"

@@ -46,6 +46,11 @@ jobs:
     if: needs.needed.outputs.again == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    # V-708: the long run on two machines at once.
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [updates, rest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache of the dependencies (the compiled ones too)
@@ -65,7 +70,7 @@ jobs:
       - name: Build
         run: cargo build --release --locked
       - name: Scenarios
-        run: sudo AXIOM_REAL_TESTS=throwaway-machine scripts/real-tests.sh target/release/axiom
+        run: sudo AXIOM_REAL_TESTS=throwaway-machine scripts/real-tests.sh target/release/axiom ${{ matrix.part }}
 
   # V-404: from the last release to this one.
   upgrade:
