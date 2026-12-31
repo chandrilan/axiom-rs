@@ -1,6 +1,7 @@
-# Proposes newer versions of what the workflows pin (V-371). Once a month and
-# as one pull request each, because every one runs the checks. Security
-# updates of the crates come on their own, without an entry here.
+# Proposes newer versions of what is pinned: the workflows once a month (V-371),
+# the crates and the Rust toolchain once a quarter (V-695). As one pull request
+# each group, because every one runs the checks. Security updates of the crates
+# come on their own.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -17,3 +18,14 @@ updates:
     groups:
       compiler:
         patterns: ["*"]
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: quarterly
+    groups:
+      crates:
+        patterns: ["*"]
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: quarterly

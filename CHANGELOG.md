@@ -2,17 +2,6 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## Unreleased
-
-### Before the update
-
-- Nothing to do.
-
-### Changed
-
-- **Storage:** a server defragments every quarter (15 January, April, July, October), not twice a year; a Pi once, in April (V-689). A time set with `axiom schedule` stays (V-687).
-- **Pi:** 2 monthly snapshots are kept, not 6; older ones go at the next pull (V-688).
-
 ## 0.52.0 (2026-12-31)
 
 ### Before the update
@@ -24,6 +13,21 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Cockpit:** "Security" lists whom Authelia blocks (users and addresses), and both its blocks and those of CrowdSec can be lifted there, after asking back (V-682, V-684).
 - **Cockpit:** the speed of the internet line, down and up, as a limit in "Network to the outside" (V-676).
 - **Cockpit:** countries on "Security" carry their flag.
+
+### Changed
+
+- **Storage:** a server defragments every quarter (15 January, April, July, October), not twice a year; a Pi once, in April (V-689). A time set with `axiom schedule` stays (V-687).
+- **Pi:** 2 monthly snapshots are kept, not 6; older ones go at the next pull (V-688).
+
+### Docs
+
+- **Web:** the outdated concept of the cockpit is removed (V-692).
+
+### Internal
+
+- **Release:** the notes hold every version since the last release; a release fails while "Unreleased" has entries (V-690).
+- **Build:** Dependabot proposes newer crates and Rust toolchains once a quarter (V-695).
+- **Code:** a check that a newer Clippy rejects is rewritten (V-680).
 
 ## 0.51.4 (2026-12-31)
 

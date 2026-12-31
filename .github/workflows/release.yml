@@ -58,15 +58,16 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Check the version
+      - name: Check the version and the notes (V-690)
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
           printf '%s' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Not a version: $VERSION" >&2; exit 1; }
           v=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
           [ "$v" = "$VERSION" ] || { echo "Cargo.toml says $v" >&2; exit 1; }
-          awk -v v="$VERSION" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
-          [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
+          last=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')
+          scripts/release-notes.sh "$VERSION" "${last#v}" > notes.md
       - name: Tools
         uses: taiki-e/install-action@4fead11d320dd82fe0017341561c0da863a5896b # v2.91.7
         with:
@@ -165,10 +166,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Release notes
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
         run: |
-          awk -v v="$VERSION" '/^## /{p=($2==v); next} p' CHANGELOG.md > notes.md
-          [ "$(wc -l < notes.md)" -gt 2 ] || { echo "CHANGELOG.md has no section for $VERSION" >&2; exit 1; }
+          last=$(gh release list --limit 1 --exclude-drafts --exclude-pre-releases --json tagName --jq '.[0].tagName // ""')
+          scripts/release-notes.sh "$VERSION" "${last#v}" > notes.md
       - name: The files of both builds
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:

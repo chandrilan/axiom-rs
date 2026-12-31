@@ -73,8 +73,7 @@ impl Whole {
 fn fresh(file: &Path) -> bool {
     fs::metadata(file)
         .and_then(|m| m.modified())
-        .ok()
-        .is_some_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
+        .is_ok_and(|at| at.elapsed().is_ok_and(|age| age < Duration::from_secs(30)))
 }
 
 /// The lines after number `last`, as one list, and the newest number.
