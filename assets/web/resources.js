@@ -735,10 +735,18 @@ $('rescharts').addEventListener('click', e => {
   big = area ? [area[1], ...area[2]] : [b.dataset.big];
   $('bigview').classList.toggle('details', !!area);
   left = scrollY; paint(); $('resw').scrollIntoView();
+  // On a phone one chart takes the whole screen, without the bars of the browser.
+  if (!area && matchMedia('(max-width:860px),(pointer:coarse)').matches) $('bigview').requestFullscreen?.().then(() => { filled = true }).catch(() => {});
+});
+// Drawn anew at the new size; leaving full screen goes back to all charts.
+let filled = false;
+document.addEventListener('fullscreenchange', () => {
+  if (document.fullscreenElement === $('bigview')) paint();
+  else if (filled) { filled = false; shut() }
 });
 // Back to all charts, at the place where one left them.
 let left = 0;
-const shut = () => { if (!big.length) return; big = []; detail = ''; put('bigbody'); paint(); scrollTo(0, left) };
+const shut = () => { if (!big.length) return; if (document.fullscreenElement === $('bigview')) { filled = false; document.exitFullscreen() } big = []; detail = ''; put('bigbody'); paint(); scrollTo(0, left) };
 try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
 $('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
 try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'on' ? 'on' : 'off' } catch { $('peaks').value = 'off' }

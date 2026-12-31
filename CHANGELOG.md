@@ -2,6 +2,11 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## Unreleased
+
+### Changed
+- **Web:** on a phone, full screen of the live lines shows nothing but the lines and a button to leave, and an enlarged chart takes the whole screen; the back gesture leaves both.
+
 ## 0.57.0 (2026-12-31)
 
 ### Before the update

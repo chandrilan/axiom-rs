@@ -135,6 +135,9 @@ header{background:var(--bg)}
 body main>section#follow.wide{position:fixed;inset:0;z-index:50;width:auto;max-width:none;margin:0;padding:max(8px,env(safe-area-inset-top)) 0 env(safe-area-inset-bottom);border:0;border-radius:0;background:var(--bg);display:flex;flex-direction:column;overflow:auto}
 #follow.wide>:not(#lvbox){margin-inline:8px}#follow.wide .head h2,#follow.wide .head p{display:none}#follow.wide #lvnote:empty{display:none}
 #follow.wide #lvbox{flex:1;height:auto;min-height:40vh;margin:0;border:0;border-radius:0}
+/* On a phone, full screen is the lines or the chart and nothing else; the back gesture leaves it. */
+@media(max-width:860px),(pointer:coarse){#follow.wide>:not(#lvbox,.lvbar){display:none}#follow.wide .lvbar{position:fixed;z-index:1;top:max(8px,env(safe-area-inset-top));right:8px;margin:0}#follow.wide .lvbar>:not(#lvwide,#lvcopy){display:none}#follow.wide :is(#lvwide,#lvcopy){background:color-mix(in srgb,var(--bg) 75%,transparent)}#follow.wide #lvwide{width:44px;height:44px;padding:0;font-size:0}#follow.wide #lvwide::after{content:'✕';font-size:18px}
+#bigview:fullscreen{background:var(--bg);overflow:auto;padding:8px}#bigview:fullscreen #bigtwo{display:none}#bigview:fullscreen #bigbody .rchart{height:max(220px,calc(100vh - 230px))}}
 #lvbox>div{cursor:pointer}#lvbox>div.picked{background:var(--hover)}
 .gl:fullscreen,#stage:fullscreen .gl{touch-action:none}
 /* On a phone, full screen is the model on black and nothing else: the back gesture or key leaves it (V-476). */
