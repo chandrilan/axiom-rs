@@ -457,12 +457,6 @@ pub const ITEMS: &[Item] = &[
         "runs moved by `schedule JOB once`",
     ),
     item(
-        "schedule-state.dry-run",
-        State,
-        "tick",
-        "the same for `tick --dry-run`",
-    ),
-    item(
         "script-state-*",
         State,
         "scripts",
@@ -732,6 +726,8 @@ pub const LOCKS: &[(&str, &str)] = &[
 /// State files of features that are gone: nothing reads them any more, so
 /// `axiom check` names the command that removes them (V-294).
 const LEFTOVERS: &[&str] = &[
+    // V-720: the dry run of the tick keeps no record of its own.
+    "schedule-state.dry-run",
     "system-copy",
     "versions",
     // Copies `timeshift setup` made (V-389).

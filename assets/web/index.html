@@ -41,7 +41,7 @@
 <div class="wrap" data-v="live"><p class="dim" id="ver"></p></div>
 <section class="wrap" id="resw" data-v="resources"><div class="head"><div><h2>Resources</h2><p>Every curve shows the same range; the pointer reads all of them at one moment. A line is the average, the dashed line the highest value.</p></div></div>
 <div id="resbar"><div class="chips" id="resrange"></div><div id="resctl"><span class="resgroup"><span>Show</span><span class="chips" id="resshow"></span></span><input id="resq" type="search" placeholder="Filter names" aria-label="Filter names" autocomplete="off" spellcheck="false"><span id="respick"></span><label id="rescmp" class="resgroup"><span>Compare with</span><select id="resback"></select></label><span class="resgroup" id="reszoom"><button id="reszout" aria-label="Zoom out">−</button><button id="reszin" aria-label="Zoom in">+</button></span><details id="resmore"><summary aria-label="More">⋯</summary><div><label>Percent scale<select id="scale"><option value="fit">Fit to values</option><option value="full">Up to 100 %</option></select></label><label>AXIOM’s own feed<select id="resown"><option value="off">Hidden</option><option value="on">Visible</option></select></label><label>Peak line<select id="peaks"><option value="off">Hidden</option><option value="on">Visible</option></select></label><button id="rescsv">Save as CSV</button></div></details></div></div>
-<p id="resspan" class="dim"></p><div id="rescharts"></div></section>
+<p id="resspan" class="dim"></p><div id="bigview" hidden><div class="bighead"><button id="bigshut">‹ Back</button><select id="bigtwo" aria-label="Second chart"></select></div><div id="bigbody"></div></div><div id="rescharts"></div></section>
 <section class="wrap" id="resuse" data-v="resources"><div class="head"><div><h2>What uses the most</h2><p id="reswhen"></p></div></div><div class="chips" id="reskind"></div><div class="chips" id="resby"></div><ul id="resrank"></ul></section>
 <section class="wrap" id="power" data-v="resources"><div class="head"><div><h2 id="poh">Power</h2><p>From the counter inside the processor. Disks, memory, fans and the power supply are not in it; only a measuring socket shows the whole server.</p></div><div class="facts" id="pofacts"></div></div><div class="box"><svg id="poc" class="lchart" role="img" aria-label="Power of the processor in 24 hours"></svg></div></section>
 <section class="wrap" id="svcpage" data-v="services"></section>
@@ -119,7 +119,6 @@
 <script src="lang.js"></script>
 <script src="scene.js"></script>
 <script src="app.js"></script>
-<dialog id="bigdlg" aria-label="Full screen"><div class="bighead"><div class="chips" id="bigrange"></div><select id="bigtwo" aria-label="Second chart"></select><button id="bigshut">Close</button></div><div id="bigbody"></div></dialog>
 <dialog id="logdlg" aria-labelledby="logh"><div class="head"><h2 id="logh"></h2><button id="logshut">Close</button></div><pre id="logtext" tabindex="0"></pre></dialog>
 <script src="world.js"></script>
 <script src="axiom.js"></script>

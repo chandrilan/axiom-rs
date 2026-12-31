@@ -2,6 +2,17 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.57.0 (2026-12-31)
+
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Monitoring:** "Details" and an enlarged chart are a page inside the view instead of a window over it: the navigation, the choice of containers and projects and the time range stay usable. (V-721)
+
+### Fixed
+- **Tick:** `tick --dry-run` judges by the record of the real tick and writes none of its own, so the self-update no longer logs "missed its slot" for jobs that ran. (V-720)
+
 ## 0.56.0 (2026-12-31)
 
 ### Before the update

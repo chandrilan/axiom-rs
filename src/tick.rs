@@ -410,15 +410,9 @@ impl Tick<'_> {
 
     /// Looks at every job and records what was done.
     fn run_jobs(&self, mode: Mode, config: &Config, previous: &Status, cycle: &mut Cycle) {
-        let file = match mode {
-            Mode::Run => State::file(self.paths),
-            Mode::DryRun => State::dry_run_file(self.paths),
-        };
-        let read = match mode {
-            Mode::Run => State::try_load(self.paths),
-            Mode::DryRun => State::try_read(&file),
-        };
-        let mut state = match read {
+        // V-720: a dry run judges by what the real tick recorded, and writes
+        // nothing: a record of its own would age and report missed slots.
+        let mut state = match State::try_load(self.paths) {
             Ok(state) => state,
             Err(error) => {
                 cycle.word = "failed";
@@ -443,8 +437,8 @@ impl Tick<'_> {
             cycle.word = "failed";
             self.logger.error("Cannot write the pending one-off runs.");
         }
-        if cycle.changed {
-            self.save_state(mode, &state, &file, cycle);
+        if mode == Mode::Run && cycle.changed {
+            self.save_state(&state, cycle);
         }
     }
 
@@ -469,14 +463,11 @@ impl Tick<'_> {
         }
     }
 
-    /// Writes the state; a real tick holds what the disk does not take.
-    fn save_state(&self, mode: Mode, state: &State, file: &Path, cycle: &mut Cycle) {
-        let saved = match mode {
-            Mode::Run => state.save_or_hold(self.paths),
-            Mode::DryRun => state.write(file),
-        };
-        if saved.is_err() {
+    /// Writes the state; what the disk does not take is held.
+    fn save_state(&self, state: &State, cycle: &mut Cycle) {
+        if state.save_or_hold(self.paths).is_err() {
             cycle.word = "failed";
+            let file = State::file(self.paths);
             self.logger
                 .error(&format!("Cannot write {}.", file.display()));
         }

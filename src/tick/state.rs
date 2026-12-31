@@ -63,12 +63,6 @@ impl State {
         paths.state_dir().join("schedule-state")
     }
 
-    /// The state file of a dry run.
-    #[must_use]
-    pub fn dry_run_file(paths: &Paths) -> PathBuf {
-        paths.state_dir().join("schedule-state.dry-run")
-    }
-
     /// Reads a state file; what cannot be read counts as empty (for whoever
     /// only shows it; who writes it back uses [`Self::try_read`]).
     #[must_use]

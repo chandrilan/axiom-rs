@@ -21,8 +21,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-720 | Change | Tick | `tick --dry-run` no longer warns "Scheduled job … missed its slot": it judges the slots from the state of the real tick (read only) instead of its own old one. The separate state `schedule-state.dry-run` goes. | False warnings in the log: the self-update runs `tick --dry-run` before and after the swap, and its own state is as old as the last dry run. | open |
-| V-721 | Change | Web / Monitoring | "Details" and a large chart are a page inside the monitoring instead of a full screen window: its whole navigation (views, choice of container or project, time range) stays usable. | Operator 2026-12-31: in the full screen the navigation is gone, the container cannot be switched. | open |
 
 ## Rejected
 

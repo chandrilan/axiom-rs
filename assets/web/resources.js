@@ -462,7 +462,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const tip = areas.length > 0 && !narrow.matches && h('div', { class: 'rtip', hidden: true });
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
-  const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
+  const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Enlarge'), 'aria-label': tr('Enlarge') }, '⛶');
   const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id]) + (mode !== 'total' && HELP_SPLIT[id] ? ' ' + tr(HELP_SPLIT[id]) : '')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
@@ -652,7 +652,8 @@ const shownSpan = v => {
   $('resspan').textContent = !v ? '' : v.step >= 86400 ? `${long(v.n * v.step)}: ${date(v.start)} – ${date(end - v.step)}` : `${long(v.n * v.step)}: ${moment(v.start)} – ${moment(end)}`;
   if (v && SHORT[span] && !own) $('resspan').textContent += ' · ' + tr('without AXIOM’s own feed');
 };
-// The charts shown over the whole window, at most two.
+// The charts shown as a page of their own inside the view, so that the
+// navigation stays (V-721); a single one may have a second beside it.
 let big = [];
 const paint = () => {
   if (AX.ui.view() !== 'resources') return;
@@ -696,9 +697,11 @@ const paint = () => {
     });
   put('rescharts', kids.filter(Boolean), h('button', { class: 'rswitch', 'data-every': '', 'data-k': 'every' }, tr(every_chart ? 'Only the main charts' : 'All charts at once')));
   // The charts shown large are drawn a second time.
-  const dialog = $('bigdlg'), large = dialog.open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c, true)).filter(Boolean) : [];
-  if (dialog.open) {
-    chips('bigrange', RANGES.map(([k, t]) => [k, tr(t)]), span, choose);
+  const open = big.length > 0, large = open ? big.map(id => CHARTS.find(c => c[0] === id)).filter(Boolean).map(c => chart(v, c, true)).filter(Boolean) : [];
+  $('bigview').hidden = !open;
+  $('rescharts').hidden = open;
+  document.body.classList.toggle('bigopen', open);
+  if (open) {
     $('bigtwo').hidden = !!detail;
     const titles = CHARTS.filter(c => built.has(c[0]) && c[0] !== big[0]);
     once('bigtwo', JSON.stringify([big, titles.map(c => c[0])]), () => [['', 'No second chart'], ...titles.map(c => [c[0], c[1]])].map(([k, t]) => h('option', { value: k, selected: k === (big[1] || '') ? '' : null }, tr(t))));
@@ -730,19 +733,22 @@ $('rescharts').addEventListener('click', e => {
   detail = b.dataset.detail || '';
   const area = areas_of().find(a => a[1] === detail);
   big = area ? [area[1], ...area[2]] : [b.dataset.big];
-  $('bigdlg').classList.toggle('details', !!area);
-  $('bigdlg').showModal(); paint();
+  $('bigview').classList.toggle('details', !!area);
+  left = scrollY; paint(); $('resw').scrollIntoView();
 });
-$('bigrange').addEventListener('click', () => { load(); address() });
+// Back to all charts, at the place where one left them.
+let left = 0;
+const shut = () => { if (!big.length) return; big = []; detail = ''; put('bigbody'); paint(); scrollTo(0, left) };
 try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
 $('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
 try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'on' ? 'on' : 'off' } catch { $('peaks').value = 'off' }
 $('peaks').addEventListener('change', e => { keep('axiom-peaks', e.target.value); paint() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });
 for (const id of ['rescharts', 'bigbody']) $(id).addEventListener('click', e => { const b = e.target.closest('button[data-way]'); if (b) { way = b.dataset.way; paint() } });
-$('bigshut').addEventListener('click', () => $('bigdlg').close());
-$('bigdlg').addEventListener('close', () => { big = []; detail = ''; put('bigbody'); paint() });
-$('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) $('bigdlg').close() });
+$('bigshut').addEventListener('click', shut);
+document.querySelector('header a[href="#resources"]')?.addEventListener('click', shut);
+addEventListener('keydown', e => { if (!held && e.key === 'Escape' && AX.ui.view() === 'resources') shut() });
+$('bigbody').addEventListener('click', e => { if (e.target.closest('button[data-big]')) shut() });
 // A finger beside the charts takes the list away.
 addEventListener('pointerdown', e => { if (pointed && !e.target.closest?.('.rchart, .rall')) { pointed = ''; point(null) } });
 // A click or tap beside the charts and the list closes it, and so does Escape.

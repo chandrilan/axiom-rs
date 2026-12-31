@@ -287,12 +287,15 @@ fn without_an_executable_nothing_can_start() {
 }
 
 #[test]
-fn a_dry_run_starts_nothing_and_keeps_its_own_state_file() {
+fn a_dry_run_starts_nothing_writes_nothing_and_judges_by_the_real_record() {
     let rig = rig();
     let lines = state_with(&["nightly|2026-12-09T03:00|1796785200|started|"]);
     rig.bench.write(STATE_DIR, &lines);
-    rig.bench
-        .write("var/lib/axiom/schedule-state.dry-run", &lines);
+    // An old record of an earlier dry run is not looked at (V-720).
+    rig.bench.write(
+        "var/lib/axiom/schedule-state.dry-run",
+        &state_with(&["nightly|2026-12-01T03:00|1796000000|would-start|"]),
+    );
     rig.run("2026-12-10T03:00:30Z", Mode::DryRun).unwrap();
     assert!(rig.calls().is_empty());
     let real = rig.state();
@@ -300,8 +303,7 @@ fn a_dry_run_starts_nothing_and_keeps_its_own_state_file() {
         real.job("nightly").slot.as_deref(),
         Some("2026-12-09T03:00")
     );
-    let dry = State::read(&State::dry_run_file(&rig.bench.paths));
-    assert_eq!(dry.job("nightly").result, "would-start");
+    assert!(!rig.log().contains("missed its slot"), "{}", rig.log());
     assert!(
         rig.log()
             .contains("Dry run: would start nightly (slot 2026-12-10T03:00, 30s late).")
