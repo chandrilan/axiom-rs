@@ -419,6 +419,10 @@ pub(super) const COMMANDS: &[Command] = &[
                 "Rewrite every Btrfs, where it fits into the free space"
             ),
             (
+                "tidy [--dry-run]",
+                "Measure single folders and rewrite one that wastes much (weekly)"
+            ),
+            (
                 "rejoin [--dry-run]",
                 "Take up a Btrfs device that is back (BTRFS_REJOIN)"
             ),
@@ -689,7 +693,14 @@ pub(super) fn refusal(words: &[&str], roles: crate::roles::Roles) -> Option<Stri
         words,
         [
             "storage",
-            "scrub" | "rejoin" | "mount" | "superblocks" | "defrag" | "balance" | "snapshot",
+            "scrub"
+                | "rejoin"
+                | "mount"
+                | "superblocks"
+                | "defrag"
+                | "tidy"
+                | "balance"
+                | "snapshot",
             ..
         ]
     ) {

@@ -166,6 +166,7 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("BACKUP_MOUNT", Type::Mount),
     service_opt("DATA_MOUNT", Type::MountOrOff),
     local("BTRFS_MOUNTS", false, Type::String),
+    local("DEFRAG_FOLDERS", false, Type::String),
     service_opt("BTRFS_REJOIN", Type::YesNo),
     local("BTRFS_DEGRADED_AFTER_SECONDS", false, Type::Integer),
     service_opt("SNAPSHOT_PATHS", Type::Paths),

@@ -355,6 +355,18 @@ pub const ITEMS: &[Item] = &[
         "folders done by an unfinished defragmentation (V-485)",
     ),
     item(
+        crate::tidy::SKIPPED,
+        State,
+        "storage",
+        "folders the last defragmentation left out (V-654)",
+    ),
+    item(
+        crate::tidy::REPORT,
+        State,
+        "storage",
+        "what the weekly tidy found, for the nightly message (V-654)",
+    ),
+    item(
         "image-rollback.tsv",
         State,
         "updates",

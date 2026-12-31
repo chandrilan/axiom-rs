@@ -668,7 +668,11 @@ impl Nightly<'_> {
             Some(state) => format!("{facts}offsite_state\t{state}\n"),
             None => facts.to_owned(),
         };
-        let facts = &self.all_facts(facts);
+        let facts = &crate::tidy::fresh(self.paths, self.now())
+            .iter()
+            .fold(self.all_facts(facts), |all, line| {
+                format!("{all}cleaned\t{line}\n")
+            });
         let built = layout::compose(&Input {
             facts,
             outcome,

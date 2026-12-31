@@ -246,6 +246,7 @@ flowchart LR
 | `storage-scrub` | monthly: Btrfs reads everything and repairs from the mirror |
 | `storage-balance` | does nothing until a Btrfs runs out of chunks, then balances |
 | `storage-defrag` | January, April, July and October (a Pi: April): rewrites everything, only what fits into the free space |
+| `storage-tidy` | Sundays: measures the folders of the databases (or `DEFRAG_FOLDERS`) with `compsize` and rewrites one that wastes much, if it fits; the next nightly message says so |
 | `btrfs-rejoin` | takes up a disk that dropped out and came back (only with `BTRFS_REJOIN`) |
 | `storage-apt` | apt updates on the Pi, without a restart |
 | `web`, `web-space` | data of the cockpit |

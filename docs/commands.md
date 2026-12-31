@@ -188,6 +188,7 @@ Jobs of the Pi that holds the second copy (Pi)
 | `axiom storage scrub --dry-run` | Show what the scrub would do |
 | `axiom storage balance [--dry-run]` | Balance a Btrfs that can make no new chunk (every 10 minutes) |
 | `axiom storage defrag [--dry-run]` | Rewrite every Btrfs, where it fits into the free space |
+| `axiom storage tidy [--dry-run]` | Measure single folders and rewrite one that wastes much (weekly) |
 | `axiom storage rejoin [--dry-run]` | Take up a Btrfs device that is back (BTRFS_REJOIN) |
 | `axiom storage mount` | Mount a missing Btrfs, if need be degraded (run at boot) |
 | `axiom storage superblocks UUID` | Compare the superblocks of a Btrfs mirror before its mount (run by udev) |

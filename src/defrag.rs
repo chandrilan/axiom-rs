@@ -62,7 +62,11 @@ impl Defrag<'_> {
         let mut done: BTreeSet<String> = fs::read_to_string(self.record)
             .map(|text| text.lines().map(str::to_owned).collect())
             .unwrap_or_default();
+        let skipped = self.record.with_file_name(crate::tidy::SKIPPED);
         if !dry {
+            if done.is_empty() {
+                let _ = fs::remove_file(&skipped);
+            }
             self.note(&done);
         }
         let mut code = 0;
@@ -102,6 +106,10 @@ impl Defrag<'_> {
                 }
                 if let Err(reason) = self.fits(&fs.mount, &shown) {
                     (self.say)(&format!("storage defrag: {shown} {reason}; left as it is."));
+                    let mut left = fs::read_to_string(&skipped).unwrap_or_default();
+                    left.push_str(&shown);
+                    left.push('\n');
+                    let _ = fsutil::write_atomic(&skipped, left.as_bytes(), 0o600);
                     continue;
                 }
                 (self.say)(&format!("storage defrag: {shown}"));

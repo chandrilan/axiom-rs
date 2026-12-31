@@ -71,6 +71,7 @@ pub mod superblocks;
 pub mod systemdisk;
 pub mod systemsnap;
 pub mod tick;
+pub mod tidy;
 pub mod timefmt;
 pub mod ui;
 pub mod units;

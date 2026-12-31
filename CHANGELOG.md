@@ -6,10 +6,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Before the update
 
-- Nothing to do.
+- On the server: `sudo apt-get install -y btrfs-compsize` (V-654).
 
 ### New
 
+- **Storage:** once a week the folders of the databases, or those in `DEFRAG_FOLDERS`, are measured and rewritten where much is allocated but in no file; folders a defragmentation left out are reported (V-654).
 - **Cockpit:** "Security" lists the addresses CrowdSec noticed in 30 days, one row each with its reasons, the paths it asked for and a way to unblock, and counts them by reason, country and network (V-681).
 
 ## 0.52.0 (2026-12-31)

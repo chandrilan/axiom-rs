@@ -103,6 +103,7 @@ Empty or missing means default. Ranges are checked by `axiom check --config`; a 
 | `DATA_MOUNT` | `/mnt/data-raid` | – | mount point of the data disk, `"off"` if there is none |
 | `STORAGE_MOUNT` | `/mnt/backup` | – | mount point of the data disk for `storage pull`, `storage scrub` and the disk check |
 | `BTRFS_MOUNTS` | all mounted | – | mount points to watch and scrub, separated by spaces; `off` watches none |
+| `DEFRAG_FOLDERS` | database folders | – | folders `storage tidy` measures and rewrites, separated by spaces |
 
 The backup and the recovery after a boot run only if the server's disks are mounted; the monitor watches both.
 

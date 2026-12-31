@@ -46,13 +46,19 @@ impl Container {
     /// A database or cache, by a word of its image (also `aio-postgresql`).
     #[must_use]
     pub fn is_store(&self) -> bool {
-        let image = self.image.rsplit('/').next().unwrap_or(&self.image);
-        let image = image.split([':', '@']).next().unwrap_or(image);
-        !image.contains("exporter")
-            && image
-                .split(['-', '_'])
-                .any(|word| STORES.iter().any(|s| word.starts_with(s)))
+        is_store_image(&self.image)
     }
+}
+
+/// Whether an image is one of a database or cache.
+#[must_use]
+pub fn is_store_image(image: &str) -> bool {
+    let image = image.rsplit('/').next().unwrap_or(image);
+    let image = image.split([':', '@']).next().unwrap_or(image);
+    !image.contains("exporter")
+        && image
+            .split(['-', '_'])
+            .any(|word| STORES.iter().any(|s| word.starts_with(s)))
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

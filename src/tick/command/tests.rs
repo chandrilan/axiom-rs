@@ -129,12 +129,16 @@ fn the_overview_lists_all_jobs_with_their_next_run() {
     );
     assert_eq!(
         lines[6],
+        "storage-tidy    sun 01:30                      2026-12-13 (Sun) 01:30     none"
+    );
+    assert_eq!(
+        lines[7],
         "storage-balance every 10m at :04               in 4 min                   none"
     );
     assert!(
-        lines[7].starts_with("tick: no run recorded since the boot"),
+        lines[8].starts_with("tick: no run recorded since the boot"),
         "{}",
-        lines[7]
+        lines[8]
     );
 }
 
@@ -478,7 +482,7 @@ fn check_shows_what_the_tick_would_do() {
          recovery-check  slot 2026-12-10T10:23 would be recorded as missed (420s late)\n\
          borg-check      nothing due (last slot 2026-12-06T06:00)\n\
          storage-scrub   first sight: counts from slot 2026-12-01T06:00, starts nothing now\n\
-         storage-defrag  first sight: counts from slot 2026-10-15T04:30, starts nothing now\nstorage-balance first sight: counts from slot 2026-12-10T10:24, starts nothing now\n"
+         storage-defrag  first sight: counts from slot 2026-10-15T04:30, starts nothing now\nstorage-tidy    first sight: counts from slot 2026-12-06T01:30, starts nothing now\nstorage-balance first sight: counts from slot 2026-12-10T10:24, starts nothing now\n"
     );
     assert!(
         rig.log
@@ -570,7 +574,7 @@ fn the_help_is_the_documented_text() {
     assert!(out.starts_with("axiom schedule                         all jobs: schedule, next run"));
     assert!(
         out.contains(
-            "Jobs: nightly, recovery-check, borg-check, web, web-space, storage-pull, storage-scrub, storage-defrag, storage-balance, btrfs-rejoin, storage-apt, and your own scripts: "
+            "Jobs: nightly, recovery-check, borg-check, web, web-space, storage-pull, storage-scrub, storage-defrag, storage-tidy, storage-balance, btrfs-rejoin, storage-apt, and your own scripts: "
         )
     );
     assert_eq!(out.lines().count(), 22);

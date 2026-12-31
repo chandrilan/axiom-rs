@@ -26,6 +26,7 @@ pub(super) const GROUPS: [(&str, &[&str]); 10] = [
             "BACKUP_MOUNT",
             "DATA_MOUNT",
             "BTRFS_MOUNTS",
+            "DEFRAG_FOLDERS",
             "BTRFS_REJOIN",
             "BTRFS_DEGRADED_AFTER_SECONDS",
             "SNAPSHOT_PATHS",

@@ -66,11 +66,11 @@ pub(super) fn jobs(call: &Call<'_>, out: &mut dyn Write, err: &mut dyn Write) ->
         }
         [
             "storage",
-            "pull" | "scrub" | "rejoin" | "mount" | "defrag" | "balance",
+            "pull" | "scrub" | "rejoin" | "mount" | "defrag" | "tidy" | "balance",
         ]
         | [
             "storage",
-            "pull" | "scrub" | "rejoin" | "defrag" | "balance",
+            "pull" | "scrub" | "rejoin" | "defrag" | "tidy" | "balance",
             "--dry-run",
         ]
         | ["disk-check", "--boot"] => {

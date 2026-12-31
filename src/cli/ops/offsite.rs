@@ -84,7 +84,7 @@ pub(in crate::cli) fn storage(
     let storage_node = roles.has(crate::roles::Role::Storage);
     if !matches!(
         command,
-        "disk-check" | "scrub" | "rejoin" | "mount" | "defrag" | "balance"
+        "disk-check" | "scrub" | "rejoin" | "mount" | "defrag" | "tidy" | "balance"
     ) && !storage_node
     {
         let _ = writeln!(
@@ -259,6 +259,13 @@ pub(in crate::cli) fn storage(
             let _ = writeln!(err, "axiom: ERROR: storage defrag takes only --dry-run.");
             2
         }
+        "tidy" if rest.is_empty() || rest == ["--dry-run"] => {
+            tidy(&services, paths, clock, !rest.is_empty(), &say)
+        }
+        "tidy" => {
+            let _ = writeln!(err, "axiom: ERROR: storage tidy takes only --dry-run.");
+            2
+        }
         "mount" if rest.is_empty() => mount_missing(&services, paths, clock, &say),
         "balance" if rest.is_empty() || rest == ["--dry-run"] => {
             // Every Btrfs of this machine; none, none to do.
@@ -306,6 +313,63 @@ pub(in crate::cli) fn storage(
     };
     if code != 0 {
         crate::log::note_error(&crate::redact::Redactor::new().apply(&reason.borrow()));
+    }
+    code
+}
+
+/// `axiom storage tidy [--dry-run]` (V-654). It never runs beside a
+/// defragmentation.
+fn tidy(
+    services: &super::Services,
+    paths: &Paths,
+    clock: &Clock,
+    dry: bool,
+    say: &dyn Fn(&str),
+) -> i32 {
+    let locks = match Locks::open(paths.lock_dir()) {
+        Ok(locks) => locks,
+        Err(error) => {
+            say(error.message());
+            return i32::from(error.exit_code());
+        }
+    };
+    let Ok(Some(_own)) = locks.acquire(
+        "storage-defrag",
+        crate::lock::Mode::Exclusive,
+        std::time::Duration::ZERO,
+    ) else {
+        say("storage tidy: a defragmentation is running; this start does nothing.");
+        return crate::pi::EXIT_BUSY;
+    };
+    let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
+    if !dry && let Some(reason) = busy() {
+        say(&format!("storage tidy: not now, {reason}."));
+        return 0;
+    }
+    let words = |text: &str| {
+        text.split_whitespace()
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let named = words(services.config.text("DEFRAG_FOLDERS").unwrap_or_default());
+    let skipped =
+        std::fs::read_to_string(paths.state_dir().join(crate::tidy::SKIPPED)).unwrap_or_default();
+    let skipped: Vec<String> = skipped.lines().map(str::to_owned).collect();
+    let run = crate::tidy::Tidy {
+        runner: services.runner.as_ref(),
+        say,
+        busy: &busy,
+    };
+    let (lines, code) = match run.run(&named, &skipped, dry) {
+        Ok(lines) => (lines, 0),
+        Err(reason) => (vec![format!("Tidy FAILED: {reason}")], 1),
+    };
+    for line in &lines {
+        say(line);
+    }
+    let now = clock.now;
+    if !dry && crate::tidy::keep(paths, &lines, now).is_err() {
+        say("storage tidy: the report cannot be kept.");
     }
     code
 }
