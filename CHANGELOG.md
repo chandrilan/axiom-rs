@@ -6,7 +6,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Before the update
 
-- **Pi:** older monthly snapshots than 2 are removed at the first pull after the update. To keep 6, set `PULL_KEEP_MONTHLY = 6` on the Pi before (V-688).
+- Nothing to do.
 
 ### Changed
 
