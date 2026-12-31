@@ -77,12 +77,23 @@ pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, new_slot: bool, no
 /// The time of the first deferral, if one is pending.
 #[must_use]
 pub fn pending(paths: &Paths, job: &str) -> Option<i64> {
-    noted(paths, job).or_else(|| {
-        // V-485: an unfinished defragmentation also goes on after a restart,
-        // which takes the note in the run directory with it.
-        (job == "storage-defrag" && paths.state_dir().join(crate::defrag::RECORD).exists())
-            .then_some(0)
-    })
+    noted(paths, job)
+        .or_else(|| {
+            // V-485: an unfinished defragmentation also goes on after a restart,
+            // which takes the note in the run directory with it.
+            (job == "storage-defrag" && paths.state_dir().join(crate::defrag::RECORD).exists())
+                .then_some(0)
+        })
+        .or_else(|| {
+            // V-737: a scrub that a restart cut off.
+            (job == "storage-scrub" && scrub_is_open(paths)).then_some(0)
+        })
+}
+
+/// A round of the scrub is not finished and no scrub is at work.
+fn scrub_is_open(paths: &Paths) -> bool {
+    paths.root().join(crate::pi::scrub::ROUND).exists()
+        && Locks::open(paths.root().join("run")).is_ok_and(|locks| !locks.is_held("offsite-scrub"))
 }
 
 fn noted(paths: &Paths, job: &str) -> Option<i64> {

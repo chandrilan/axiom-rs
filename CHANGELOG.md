@@ -5,6 +5,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### Fixed
+- **Storage:** a Btrfs scrub that a restart cut off goes on after the boot. (V-737)
 - **Storage:** `storage tidy` that meets maintenance is started again afterwards instead of being lost for a week. (V-739)
 
 ### Internal

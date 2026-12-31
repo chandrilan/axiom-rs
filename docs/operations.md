@@ -237,6 +237,7 @@ The Pi holds the second copy, ideally in another building. It needs no open port
 **`axiom storage scrub [--dry-run]`**
 
 - Btrfs scrub of the backup disk and of every other Btrfs (also on a server), evaluation of the device counters
+- A scrub that a restart cut off goes on after the boot
 - After a clean scrub a balance when little space is unallocated, and every January, April, July and October one of the data chunks that are less than half full (a message only if space stays short)
 - Once a quarter, after a clean scrub, `borg check --repository-only` on a throwaway snapshot of the newest good copy, without the passphrase; a damaged repository raises an alert
 

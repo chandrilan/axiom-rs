@@ -184,7 +184,7 @@ pub(in crate::cli) fn storage(
                 send: &named,
                 say: &say,
             };
-            worst = worst.max(other.scrub_and_balance(args));
+            worst = worst.max(other.scrub_in_round(args));
         }
         worst
     };
@@ -207,15 +207,18 @@ pub(in crate::cli) fn storage(
     };
     let scrub = |args: &[&str]| {
         if !storage_node {
-            return scrub_rest(args, "");
+            let code = scrub_rest(args, "");
+            pi.end_round();
+            return code;
         }
-        let own = pi.scrub_and_balance(args);
+        let own = pi.scrub_in_round(args);
         // A wrong option is said once.
         if own == 2 {
-            own
-        } else {
-            own.max(scrub_rest(args, &mount))
+            return own;
         }
+        let code = own.max(scrub_rest(args, &mount));
+        pi.end_round();
+        code
     };
     // The end of a real pull or scrub is noted for `axiom status`.
     let note = |kind: &str, code: i32| {

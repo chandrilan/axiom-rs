@@ -548,3 +548,42 @@ fn the_repository_of_the_copy_is_checked_once_a_quarter() {
     );
     assert!(alert.contains("Data integrity error"), "{alert}");
 }
+
+#[test]
+fn a_scrub_that_a_restart_cut_off_goes_on() {
+    // V-737: the mark of the round is still there after the boot.
+    let rig = rig();
+    let m = rig.m();
+    let round = rig.dir.path().join(ROUND);
+    std::fs::create_dir_all(round.parent().unwrap()).unwrap();
+    std::fs::write(&round, format!("running {m}\n")).unwrap();
+    rig.base.route(
+        &format!("btrfs scrub status -R {m}"),
+        Output::exited(0, &FINISHED.replace("finished", "interrupted"), ""),
+    );
+    // The status stays "interrupted" here, so the run ends with a failure.
+    rig.base.route(
+        &format!("ionice -c3 btrfs scrub resume -B -R {m}"),
+        Output::exited(0, "", ""),
+    );
+    let _ = rig.call(1_797_069_600, |pi| pi.scrub_in_round(&[]));
+    let verbs: Vec<String> = rig
+        .base
+        .calls()
+        .iter()
+        .filter(|c| c.program == "ionice")
+        .map(|c| c.args[3].clone())
+        .collect();
+    assert_eq!(verbs, ["resume"]);
+    assert_eq!(
+        std::fs::read_to_string(&round).unwrap(),
+        format!("done {m}\n")
+    );
+    // What the round had finished is left out, and the round ends.
+    assert_eq!(rig.call(1_797_069_600, |pi| pi.scrub_in_round(&[])), 0);
+    let _ = rig.call(1_797_069_600, |pi| {
+        pi.end_round();
+        0
+    });
+    assert!(!round.exists());
+}

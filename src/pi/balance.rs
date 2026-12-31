@@ -36,7 +36,7 @@ impl Pi<'_> {
 
     /// Balances when unallocated space is short, and in the first month of a
     /// quarter in any case. A message goes out only if it stays short.
-    fn balance(&self, dry: bool) -> i32 {
+    pub(super) fn balance(&self, dry: bool) -> i32 {
         let Ok(Some(_lock)) = self.lock("offsite-scrub") else {
             return EXIT_BUSY;
         };

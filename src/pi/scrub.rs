@@ -1,6 +1,11 @@
 //! `axiom storage scrub [--dry-run]`: the monthly Btrfs scrub of the
 //! backup disk and its report.
 
+/// The round of the scrub job: one line per file system, `running` or
+/// `done` (V-737). It stays over a restart.
+pub const ROUND: &str = "var/lib/offsite-scrub/round";
+const SIGTERM: i32 = 15;
+
 use super::{EXIT_BUSY, EXIT_UNDELIVERED, Pi, iec};
 use crate::btrfs::{device_errors, device_stats_args};
 use crate::exec::{Command, stopped_reason, tail_lines};
@@ -277,8 +282,82 @@ impl Pi<'_> {
 
     /// The scrub; the process exit status.
     #[must_use]
-    #[allow(clippy::too_many_lines)]
     pub fn scrub(&self, args: &[&str]) -> i32 {
+        self.scrub_run(args, false)
+    }
+
+    /// The scrub of one file system in the round of the job (V-737): what a
+    /// restart cut off goes on with `btrfs scrub resume`, what the round had
+    /// finished is left out. [`end_round`](Self::end_round) closes it.
+    #[must_use]
+    pub fn scrub_in_round(&self, args: &[&str]) -> i32 {
+        if !args.is_empty() {
+            return self.scrub_and_balance(args);
+        }
+        let mount = self.mount().display().to_string();
+        let mut round = self.round();
+        let before = round.iter().position(|(_, m)| *m == mount);
+        if before.is_some_and(|at| round[at].0 == "done") {
+            (self.say)(&format!(
+                "offsite-scrub: {mount} was checked before the restart."
+            ));
+            return 0;
+        }
+        let at = before.unwrap_or_else(|| {
+            round.push(("running".to_owned(), mount.clone()));
+            round.len() - 1
+        });
+        self.keep_round(&round);
+        let code = self.scrub_run(args, before.is_some());
+        // A shutdown leaves the mark, and the tick starts the job again.
+        if crate::signals::pending() == Some(SIGTERM) {
+            return code;
+        }
+        if code != EXIT_BUSY {
+            "done".clone_into(&mut round[at].0);
+            self.keep_round(&round);
+        }
+        if code == 0 && self.balance(false) == EXIT_BUSY {
+            (self.say)("offsite-scrub: another run is active; no balance now.");
+        }
+        code
+    }
+
+    /// Every file system had its turn: the next run starts a new round. A
+    /// shutdown or a scrub that is still to do keeps it.
+    pub fn end_round(&self) {
+        if crate::signals::pending() != Some(SIGTERM)
+            && self.round().iter().all(|(state, _)| state == "done")
+        {
+            let _ = std::fs::remove_file(self.at(ROUND));
+        }
+    }
+
+    fn round(&self) -> Vec<(String, String)> {
+        std::fs::read_to_string(self.at(ROUND))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|line| line.split_once(' '))
+            .map(|(state, mount)| (state.to_owned(), mount.to_owned()))
+            .collect()
+    }
+
+    fn keep_round(&self, round: &[(String, String)]) {
+        let text = round.iter().fold(String::new(), |all, (state, mount)| {
+            all + state + " " + mount + "\n"
+        });
+        let file = self.at(ROUND);
+        let kept = file
+            .parent()
+            .is_some_and(|dir| std::fs::create_dir_all(dir).is_ok())
+            && crate::fsutil::write_atomic(&file, text.as_bytes(), 0o600).is_ok();
+        if !kept {
+            (self.say)("offsite-scrub: the round cannot be noted; a restart starts it anew.");
+        }
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn scrub_run(&self, args: &[&str], cut_off: bool) -> i32 {
         let mount = self.mount_text();
         let dry = match args {
             [] => false,
@@ -343,10 +422,19 @@ impl Pi<'_> {
             return 0;
         }
         let started = (self.clock)();
-        self.step("scrub started; it runs until every block is checked (this can take hours)");
+        let resume = cut_off
+            && before
+                .as_ref()
+                .is_some_and(|s| s.state == "aborted" || s.state == "interrupted");
+        let verb = if resume { "resume" } else { "start" };
+        self.step(if resume {
+            "the scrub that was cut off goes on (this can take hours)"
+        } else {
+            "scrub started; it runs until every block is checked (this can take hours)"
+        });
         let mut command = Command::new(
             "ionice",
-            &["-c3", "btrfs", "scrub", "start", "-B", "-R", &mount],
+            &["-c3", "btrfs", "scrub", verb, "-B", "-R", &mount],
             Duration::from_secs(LIMIT),
         );
         command.kill_after = Duration::from_mins(1);
@@ -355,6 +443,11 @@ impl Pi<'_> {
         };
         let output = out.combined();
         let status_code = out.status_number();
+        if crate::signals::pending() == Some(SIGTERM) {
+            (self.say)("offsite-scrub: cut off by a shutdown; it goes on after the restart.");
+            crate::notify::note_known_failure();
+            return status_code.max(1);
+        }
         if stopped_reason(Duration::from_secs(LIMIT), &out).is_some() {
             let _ = self.run("btrfs", &["scrub", "cancel", &mount], BTRFS);
             return self.scrub_failed(
