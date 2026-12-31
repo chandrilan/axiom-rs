@@ -63,6 +63,11 @@ runs() { for _ in $(seq 30); do [[ $(state) == running ]] && return 0; sleep 1; 
 version() { docker exec web cat /version 2>/dev/null; }
 is() { [[ "$1" == "$2" ]] || { printf '        got "%s", expected "%s"\n' "$1" "$2"; return 1; }; }
 no() { ! "$@"; }
+# The monitor stays quiet for ten minutes after a boot; a runner is younger.
+grown() {
+  local up; up=$(cut -d. -f1 /proc/uptime)
+  if ((up < 610)); then echo "  wait  $((610 - up)) s for the end of the boot grace"; sleep $((610 - up)); fi
+}
 
 # --- the machine ------------------------------------------------------------
 say "Setup"
@@ -376,9 +381,7 @@ check "with space again the backup succeeds" run backup5 axiom backup run || sho
 
 # --- 6 ------------------------------------------------------------------------
 say "6. Docker is down"
-# The monitor stays quiet for ten minutes after a boot; a runner is younger.
-up=$(cut -d. -f1 /proc/uptime)
-if ((up < 610)); then echo "  wait  $((610 - up)) s for the end of the boot grace"; sleep $((610 - up)); fi
+grown
 systemctl stop docker.socket docker
 sleep 2
 : > "$WORK/matrix.log"
@@ -491,6 +494,7 @@ TOML
 docker run -d --name noisy local/busybox sh -c 'echo "ERROR not ready yet"; trap exit TERM; while :; do sleep 1; done' >/dev/null
 mkdir -p /etc/axiom/versions.d
 cp "$(dirname "$0")"/../src/versions/examples/*.toml /etc/axiom/versions.d/
+grown
 run sample axiom monitor log-sample 7d
 check "log-sample reads the log" no grep -q "cannot read the log" "$WORK/sample.log" || show sample
 run monitor9 axiom monitor run
