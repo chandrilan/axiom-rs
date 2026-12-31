@@ -7,6 +7,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Before the update
 
 - An archive still named `<host>-YYYY-MM-DD_HH-MM[-name]` is no longer seen by retention and restore; rename it first with `borg rename` to `YYYYMMDD_HHMM00-<host>[-name]` (V-612).
+- On the Pi: `sudo apt-get install -y borgbackup`, or the scrub warns that the repository was not checked (V-694).
 - Otherwise nothing to do. For the limit of the line in the network chart, set `line_down_mbit` and `line_up_mbit` under `[web]`.
 
 ### New
@@ -16,6 +17,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Cockpit:** countries on "Security" carry their flag.
 - **Cockpit:** "Traffic" shows, folded away, what each service received and sent over 24 hours, 7 and 30 days, all, from the internet or at home; counted from this version on (V-672).
 - **Cockpit:** "Traffic" shows, folded away, what the server received and sent per day and month (V-675).
+- **Pi:** once a quarter it checks the repository it copied and alerts if it is damaged (V-694).
 
 ### Changed
 

@@ -2,6 +2,7 @@
 use super::*;
 use crate::exec::{Output, RoutedRunner};
 use jiff::tz::TimeZone;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 
 const FINISHED: &str = "UUID: x\nScrub started: Sat\nStatus: finished\nDuration: 1:00:00\n\tdata_bytes_scrubbed: 1073741824\n\ttree_bytes_scrubbed: 0\n\tread_errors: 0\n\tcsum_errors: 0\n\tverify_errors: 0\n\tsuper_errors: 0\n\tmalloc_errors: 0\n\tuncorrectable_errors: 0\n\tunverified_errors: 0\n\tcorrected_errors: 0\n";
@@ -492,4 +493,58 @@ fn a_btrfs_with_no_room_for_a_chunk_is_balanced_in_steps_and_says_so() {
     exhausted(&rig_, DECEMBER, 500 << 30);
     assert!(rig_.balances().is_empty());
     assert!(rig_.sent.lock().unwrap().is_empty());
+}
+
+/// V-694: after a clean scrub the repository of the newest good copy is
+/// checked, once a quarter; damage raises the alert.
+#[test]
+fn the_repository_of_the_copy_is_checked_once_a_quarter() {
+    let rig = rig();
+    let m = rig.m();
+    let snapshot = format!("{m}/@snapshots/2026-12-12_0400");
+    std::fs::create_dir_all(&snapshot).unwrap();
+    let repository = format!("{m}/@repo-check/server-backup/borg");
+    std::fs::create_dir_all(&repository).unwrap();
+    std::fs::write(format!("{repository}/config"), "").unwrap();
+    std::fs::write(format!("{repository}/lock.roster"), "").unwrap();
+    let ok = || Output::exited(0, "", "");
+    rig.base
+        .route(&format!("btrfs subvolume show {snapshot}"), ok());
+    rig.base.route(
+        &format!("btrfs property get -ts {snapshot} ro"),
+        Output::exited(0, "ro=true\n", ""),
+    );
+    rig.base.route(
+        &format!("btrfs subvolume snapshot {snapshot} {m}/@repo-check"),
+        ok(),
+    );
+    rig.base
+        .route(&format!("btrfs subvolume delete {m}/@repo-check"), ok());
+    let check = format!("ionice -c3 borg check --repository-only {repository}");
+    rig.base.route(&check, ok());
+    let checks = || {
+        rig.base
+            .calls()
+            .iter()
+            .filter(|c| c.args.iter().any(|a| a == "--repository-only"))
+            .count()
+    };
+    assert_eq!(rig.run(&[]), 0);
+    assert_eq!(rig.run(&[]), 0);
+    assert_eq!(checks(), 1);
+    assert!(!Path::new(&format!("{repository}/lock.roster")).exists());
+    let sent = rig.sent.lock().unwrap().clone();
+    assert!(sent[0].ends_with("The Borg repository of the copy is sound."));
+    assert!(!sent[1].contains("repository"));
+    // A quarter later the repository is damaged.
+    rig.base
+        .route(&check, Output::exited(1, "", "Data integrity error\n"));
+    let later = 1_797_069_600 + 91 * 86_400;
+    assert_eq!(rig.call(later, |pi| pi.scrub(&[])), 1);
+    let alert = rig.sent.lock().unwrap().last().unwrap().clone();
+    assert!(
+        alert.starts_with("❌ Offsite repository check FAILED"),
+        "{alert}"
+    );
+    assert!(alert.contains("Data integrity error"), "{alert}");
 }

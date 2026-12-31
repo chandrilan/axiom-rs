@@ -397,11 +397,11 @@ impl Pi<'_> {
         self.mount().join("@backup")
     }
 
-    fn snapshots_dir(&self) -> PathBuf {
+    pub(super) fn snapshots_dir(&self) -> PathBuf {
         self.mount().join("@snapshots")
     }
 
-    fn btrfs(&self, args: &[&str]) -> Option<Output> {
+    pub(super) fn btrfs(&self, args: &[&str]) -> Option<Output> {
         self.run("btrfs", args, BTRFS)
     }
 
@@ -895,7 +895,7 @@ impl Pi<'_> {
     }
 
     /// The valid snapshots and the number of foreign entries.
-    fn valid_snapshots(&self) -> (Vec<Snapshot>, usize) {
+    pub(super) fn valid_snapshots(&self) -> (Vec<Snapshot>, usize) {
         let mut found = Vec::new();
         let mut foreign = 0;
         let Ok(entries) = std::fs::read_dir(self.snapshots_dir()) else {

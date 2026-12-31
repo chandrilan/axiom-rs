@@ -6,11 +6,24 @@ use crate::btrfs::{device_errors, device_stats_args};
 use crate::exec::{Command, stopped_reason, tail_lines};
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
+use std::path::Path;
 use std::time::Duration;
 
 const LIMIT: u64 = 86_400;
+/// The repository of the copy is checked again after this many seconds: with
+/// a scrub every month, every quarter (V-694).
+const REPO_CHECK_AFTER: i64 = 80 * 86_400;
+const REPO_CHECKED: &str = "var/lib/offsite-scrub/repo-checked";
+/// The throwaway writable snapshot the check runs on, at the top of the disk.
+const REPO_CHECK_SNAPSHOT: &str = "@repo-check";
 const BTRFS: u64 = 600;
 const MAX_FILES: usize = 10;
+/// Why the repository of the copy is not known to be sound.
+enum Repo {
+    Unchecked(String),
+    Damaged(String),
+}
+
 const COUNTERS: [&str; 7] = [
     "read_errors",
     "csum_errors",
@@ -127,6 +140,107 @@ impl Pi<'_> {
         let mount = self.mount().display().to_string();
         self.text("btrfs", &["scrub", "status", "-R", &mount], BTRFS)
             .map(|t| Status::parse(&t))
+    }
+
+    /// `borg check --repository-only` on a writable snapshot of the newest
+    /// good copy, when due (V-694). It needs no passphrase. `None`: not due
+    /// or nothing to check.
+    fn repository_check(&self) -> Option<Result<(), Repo>> {
+        let stamp = self.at(REPO_CHECKED);
+        let now = (self.clock)();
+        let last = std::fs::read_to_string(&stamp)
+            .ok()
+            .and_then(|t| t.trim().parse::<i64>().ok());
+        if last.is_some_and(|last| (0..REPO_CHECK_AFTER).contains(&(now - last))) {
+            return None;
+        }
+        let (good, _) = self.valid_snapshots();
+        let newest = good.iter().rfind(|s| !s.stale)?;
+        let from = self
+            .snapshots_dir()
+            .join(&newest.name)
+            .display()
+            .to_string();
+        let work = self.mount().join(REPO_CHECK_SNAPSHOT);
+        let to = work.display().to_string();
+        let remove = || {
+            if std::fs::symlink_metadata(&work).is_ok() {
+                let _ = self.btrfs(&["subvolume", "delete", &to]);
+            }
+        };
+        remove();
+        if !self
+            .btrfs(&["subvolume", "snapshot", &from, &to])
+            .is_some_and(|o| o.success())
+        {
+            return Some(Err(Repo::Unchecked(
+                "the repository was not checked: no snapshot for it could be made".to_owned(),
+            )));
+        }
+        self.step("borg check of the copy's repository (this can take hours)");
+        let result = self.check_repositories(&work);
+        remove();
+        if let Some(folder) = stamp.parent() {
+            let _ = std::fs::create_dir_all(folder);
+        }
+        if result.is_ok()
+            && let Err(error) =
+                crate::fsutil::write_atomic(&stamp, format!("{now}\n").as_bytes(), 0o600)
+        {
+            (self.say)(&format!(
+                "offsite-scrub: the check cannot be noted: {error}"
+            ));
+        }
+        Some(result)
+    }
+
+    fn check_repositories(&self, work: &Path) -> Result<(), Repo> {
+        let mut found = 0;
+        for entry in std::fs::read_dir(work).into_iter().flatten().flatten() {
+            let repository = entry.path().join("borg");
+            if !repository.join("config").is_file() {
+                continue;
+            }
+            found += 1;
+            // Locks that came with the copy; nobody else uses this one.
+            let _ = std::fs::remove_dir_all(repository.join("lock.exclusive"));
+            let _ = std::fs::remove_file(repository.join("lock.roster"));
+            let path = repository.display().to_string();
+            let mut command = Command::new(
+                "ionice",
+                &["-c3", "borg", "check", "--repository-only", &path],
+                Duration::from_secs(LIMIT),
+            )
+            .env("BORG_RELOCATED_REPO_ACCESS_IS_OK", "yes");
+            command.kill_after = Duration::from_mins(1);
+            let out = self.runner.run(&command).map_err(|error| {
+                Repo::Unchecked(format!(
+                    "the repository was not checked: {}",
+                    error.message()
+                ))
+            })?;
+            // 127: borg is not there.
+            if out.status_number() == 127 {
+                return Err(Repo::Unchecked(
+                    "the repository was not checked: borg is missing (apt-get install borgbackup)"
+                        .to_owned(),
+                ));
+            }
+            if stopped_reason(Duration::from_secs(LIMIT), &out).is_some() {
+                return Err(Repo::Unchecked(
+                    "the repository check took over a day and was stopped".to_owned(),
+                ));
+            }
+            if !out.success() {
+                return Err(Repo::Damaged(tail_lines(&out.combined(), 8)));
+            }
+        }
+        if found == 0 {
+            return Err(Repo::Unchecked(
+                "the repository was not checked: the copy holds none".to_owned(),
+            ));
+        }
+        Ok(())
     }
 
     fn deliver_scrub(&self, message: &str, code: i32) -> i32 {
@@ -318,7 +432,21 @@ impl Pi<'_> {
             Some(n) if n > 0 => warnings.push(format!("the device error counters are at {n}")),
             Some(_) => {}
         }
-        let summary = format!("Checked {size} in {duration} · {disk} · 0 errors");
+        let mut summary = format!("Checked {size} in {duration} · {disk} · 0 errors");
+        match self.repository_check() {
+            None => {}
+            Some(Ok(())) => summary.push_str("\nThe Borg repository of the copy is sound."),
+            Some(Err(Repo::Unchecked(reason))) => warnings.push(reason),
+            Some(Err(Repo::Damaged(output))) => {
+                let message = format!(
+                    "❌ Offsite repository check FAILED\nborg check found the copy of the repository damaged, though the disk reads it without errors. Check the repository on the server (borg check), then pull again.\n{output}"
+                );
+                let _ = self.keep_evidence("var/lib/offsite-scrub", "repo-check", &message);
+                let code = self.deliver_scrub(&message, 1);
+                (self.say)(&message);
+                return code;
+            }
+        }
         if warnings.is_empty() {
             return self.deliver_scrub(&format!("✅ Offsite scrub OK\n{summary}"), 0);
         }
