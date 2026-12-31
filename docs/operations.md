@@ -21,7 +21,7 @@ Order:
 
 0. First: if an old run marker is left over, recovery brings services and AIO back
 1. `pull`: fetch the container images of all running Compose projects (except `[updates] exclude`) and keep the old images as rollback tags; if the pull fails, everything stays as it is (no container update tonight), the backup still runs
-2. `backup`: local Borg backup (one archive); the restart of the services afterwards already uses the fetched images
+2. `backup`: local Borg backup (one archive); the services start again right after their snapshot with the images they ran before; the fetched ones are used by `updates`, after the confirmed archive
 3. `aio-backup`: the Nextcloud AIO daily backup, a step of its own (not with `AIO_OWN_BACKUP`: then AIO is part of `backup`, see [below](#axioms-own-backup-of-nextcloud-aio))
 4. `snapshot`: system snapshot (Btrfs on `/`; left out if the backup's own already stays)
 5. `updates`: apt, then `docker compose up -d` for all projects, a check of containers and endpoints, image rollback on errors (never data); the policy demands a confirmed backup; last the Nextcloud apps on their weekday: if that update did not go through, it is repeated every following night until it works; a failure is only a warning

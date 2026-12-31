@@ -98,8 +98,8 @@ sequenceDiagram
 2. **Full disk** (97 %): a shorter retention frees space first; if that is not enough, no archive is made.
 3. **Record** what runs in the plan `backup-services`, so that a crash can be repaired.
 4. **Stop, snapshot, start.** Where data is not on Btrfs, that group stays stopped until the archive is written.
-5. **New images** pulled earlier are used by this start. If a service does not start with them, the old image comes back.
-6. **Create the archive.** If this fails badly, the old images are kept in place: no new image without a confirmed backup.
+5. **Old images** for this start: a group with a pulled update starts with the images it ran before; the new ones are put to use after the confirmed archive, in [Updates](#updates).
+6. **Create the archive.** A group without a confirmed archive keeps its old images: no new image without a confirmed backup.
 7. **Confirm** which services the archive holds; a service with a missing or empty path is an incident.
 8. **Clean up:** retention (30 days, 6 months), leftovers of interrupted runs, compact.
 
