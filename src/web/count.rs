@@ -117,9 +117,18 @@ pub fn file(paths: &Paths) -> PathBuf {
 
 /// Reads the table once and leaves it for the live feed.
 fn leave(runner: &dyn Runner, to: &Path, at: i128) -> Result<()> {
+    // The counters alone and `-t`: cheaper than the whole table.
     let list = Command::new(
         "nft",
-        &["-j", "list", "table", "inet", "axiom_count"],
+        &[
+            "-t",
+            "-j",
+            "list",
+            "counters",
+            "table",
+            "inet",
+            "axiom_count",
+        ],
         LIMIT,
     );
     let found = runner
@@ -311,7 +320,7 @@ mod tests {
         assert!(!file.exists(), "nothing is written without a table");
         let table = crate::testing::json_fixture("web", "nft-axiom-count.json");
         bench.runner.route(
-            "nft -j list table inet axiom_count",
+            "nft -t -j list counters table inet axiom_count",
             Output::exited(0, &table, ""),
         );
         leave(bench.runner.as_ref(), &file, 5000).unwrap();

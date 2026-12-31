@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Internal
+- **Web:** `axiom-count` asks `nft` for the counters only, which takes less processor time.
+
 ## 0.58.0 (2026-12-31)
 
 ### Before the update
