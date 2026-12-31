@@ -2,6 +2,16 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.53.0 (2026-12-31)
+
+### Before the update
+
+- Nothing to do.
+
+### New
+
+- **Cockpit:** "Security" lists the addresses CrowdSec noticed in 30 days, one row each with its reasons, the paths it asked for and a way to unblock, and counts them by reason, country and network (V-681).
+
 ## 0.52.0 (2026-12-31)
 
 ### Before the update

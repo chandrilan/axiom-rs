@@ -1,0 +1,142 @@
+[
+ {
+  "created_at": "2026-12-31T00:07:27Z",
+  "decisions": [
+   {
+    "duration": "1h18m29s",
+    "id": 1,
+    "origin": "crowdsec",
+    "scenario": "crowdsecurity/http-admin-interface-probing",
+    "scope": "Ip",
+    "simulated": false,
+    "type": "ban",
+    "value": "203.0.113.9"
+   }
+  ],
+  "events": [
+   {
+    "meta": [
+     {
+      "key": "http_path",
+      "value": "/administrator/.env"
+     },
+     {
+      "key": "http_status",
+      "value": "404"
+     },
+     {
+      "key": "http_user_agent",
+      "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "vpn.example.org"
+     },
+     {
+      "key": "timestamp",
+      "value": "2026-12-31T01:07:18+01:00"
+     }
+    ],
+    "timestamp": "2026-12-31T01:07:18+01:00"
+   },
+   {
+    "meta": [
+     {
+      "key": "http_path",
+      "value": "/phpinfo.php"
+     },
+     {
+      "key": "http_status",
+      "value": "404"
+     },
+     {
+      "key": "http_user_agent",
+      "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "vpn.example.org"
+     },
+     {
+      "key": "timestamp",
+      "value": "2026-12-31T01:07:24+01:00"
+     }
+    ],
+    "timestamp": "2026-12-31T01:07:24+01:00"
+   }
+  ],
+  "events_count": 4,
+  "kind": "crowdsec",
+  "meta": [
+   {
+    "key": "target_uri",
+    "value": "[\"/administrator/.env\", \"/phpinfo.php\", \"/phpinfo\"]"
+   }
+  ],
+  "scenario": "crowdsecurity/http-admin-interface-probing",
+  "simulated": false,
+  "source": {
+   "as_name": "Example Cloud",
+   "as_number": "64500",
+   "cn": "US",
+   "ip": "203.0.113.9",
+   "range": "203.0.113.0/24",
+   "scope": "Ip",
+   "value": "203.0.113.9"
+  },
+  "start_at": "2026-12-31T00:07:01Z",
+  "stop_at": "2026-12-31T00:07:26Z"
+ },
+ {
+  "created_at": "2026-12-31T00:07:25Z",
+  "decisions": null,
+  "events": [
+   {
+    "meta": [
+     {
+      "key": "http_path",
+      "value": "/info.php"
+     },
+     {
+      "key": "http_status",
+      "value": "404"
+     },
+     {
+      "key": "http_user_agent",
+      "value": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131.0.0.0"
+     },
+     {
+      "key": "target_fqdn",
+      "value": "vpn.example.org"
+     },
+     {
+      "key": "timestamp",
+      "value": "2026-12-31T01:07:24+01:00"
+     }
+    ],
+    "timestamp": "2026-12-31T01:07:24+01:00"
+   }
+  ],
+  "events_count": 1,
+  "kind": "crowdsec",
+  "meta": [
+   {
+    "key": "target_uri",
+    "value": "[\"/info.php\"]"
+   }
+  ],
+  "scenario": "crowdsecurity/http-technology-probing",
+  "simulated": false,
+  "source": {
+   "as_name": "Example Cloud",
+   "as_number": "64500",
+   "cn": "US",
+   "ip": "203.0.113.9",
+   "range": "203.0.113.0/24",
+   "scope": "Ip",
+   "value": "203.0.113.9"
+  },
+  "start_at": "2026-12-31T00:07:24Z",
+  "stop_at": "2026-12-31T00:07:24Z"
+ }
+]

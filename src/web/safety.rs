@@ -316,6 +316,132 @@ fn bans(text: &str, now: i64) -> Option<Vec<Ban>> {
     Some(list)
 }
 
+/// Everything `CrowdSec` noticed about one address (V-681).
+#[derive(Default)]
+struct Seen {
+    country: String,
+    network: String,
+    alerts: i64,
+    events: i64,
+    first: i64,
+    last: i64,
+    until: i64,
+    reasons: BTreeMap<String, i64>,
+    /// Paths, programs and names asked for; the first few of each.
+    paths: Vec<String>,
+    programs: Vec<String>,
+    hosts: Vec<String>,
+}
+
+const PATHS: usize = 15;
+const FEW: usize = 3;
+
+fn note(list: &mut Vec<String>, value: &str, most: usize) {
+    let value: String = value.chars().take(160).collect();
+    if !value.is_empty() && list.len() < most && !list.contains(&value) {
+        list.push(value);
+    }
+}
+
+/// Reads `cscli alerts list -o json` into one row per address, the latest
+/// first: `[ip, country, network, alerts, events, first, last, blocked until,
+/// [[reason, count]], paths, programs, hosts]`.
+fn noticed(text: &str, now: i64) -> Option<Vec<Value>> {
+    let alerts: Option<Vec<Value>> = serde_json::from_str(text.trim()).ok()?;
+    let mut all: BTreeMap<String, Seen> = BTreeMap::new();
+    for alert in alerts.unwrap_or_default() {
+        let source = &alert["source"];
+        let Some(ip) = source["ip"].as_str().filter(|ip| !ip.is_empty()) else {
+            continue;
+        };
+        if alert["simulated"] == true {
+            continue;
+        }
+        let at = |key: &str| {
+            alert[key]
+                .as_str()
+                .and_then(|t| t.parse::<jiff::Timestamp>().ok())
+                .map(jiff::Timestamp::as_second)
+        };
+        let time = at("stop_at").or_else(|| at("created_at")).unwrap_or(now);
+        let seen = all.entry(ip.to_owned()).or_default();
+        let word = |key: &str| source[key].as_str().unwrap_or("").to_owned();
+        seen.country = word("cn");
+        seen.network = word("as_name");
+        seen.alerts += 1;
+        seen.events += alert["events_count"].as_i64().unwrap_or(0);
+        let began = at("start_at").unwrap_or(time);
+        seen.first = if seen.first == 0 {
+            began
+        } else {
+            seen.first.min(began)
+        };
+        seen.last = seen.last.max(time);
+        let reason = alert["scenario"].as_str().unwrap_or("");
+        *seen.reasons.entry(reason.to_owned()).or_default() += 1;
+        for one in alert["decisions"].as_array().into_iter().flatten() {
+            let left = one["duration"].as_str().and_then(span).unwrap_or(0);
+            if left > 0 && one["simulated"] != true {
+                seen.until = seen.until.max(now + left);
+            }
+        }
+        // A list of values as a string of JSON.
+        for meta in alert["meta"].as_array().into_iter().flatten() {
+            if meta["key"] != "target_uri" {
+                continue;
+            }
+            let paths: Vec<String> = meta["value"]
+                .as_str()
+                .and_then(|v| serde_json::from_str(v).ok())
+                .unwrap_or_default();
+            for path in paths {
+                note(&mut seen.paths, &path, PATHS);
+            }
+        }
+        for event in alert["events"].as_array().into_iter().flatten() {
+            for meta in event["meta"].as_array().into_iter().flatten() {
+                let value = meta["value"].as_str().unwrap_or("");
+                match meta["key"].as_str() {
+                    Some("http_path") => note(&mut seen.paths, value, PATHS),
+                    Some("http_user_agent") => note(&mut seen.programs, value, FEW),
+                    Some("target_fqdn") => note(&mut seen.hosts, value, FEW),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut list: Vec<(String, Seen)> = all.into_iter().collect();
+    list.sort_by_key(|(_, s)| std::cmp::Reverse(s.last));
+    Some(
+        list.into_iter()
+            .map(|(ip, s)| {
+                let reasons: Vec<(String, i64)> = s.reasons.into_iter().collect();
+                json!([
+                    ip, s.country, s.network, s.alerts, s.events, s.first, s.last, s.until,
+                    reasons, s.paths, s.programs, s.hosts
+                ])
+            })
+            .collect(),
+    )
+}
+
+fn read_alerts(env: &Env<'_>, store: &Store) -> Result<()> {
+    let command = Command::new(
+        "cscli",
+        &[
+            "alerts", "list", "--since", "720h", "--limit", "1000", "-o", "json",
+        ],
+        Duration::from_mins(1),
+    );
+    let list = env
+        .runner
+        .run(&command)
+        .ok()
+        .filter(crate::exec::Output::success)
+        .and_then(|out| noticed(&out.stdout, env.now));
+    store.put("alerts", &json!(list).to_string())
+}
+
 fn read_bans(env: &Env<'_>, store: &Store) -> Result<()> {
     let command = Command::new(
         "cscli",
@@ -480,6 +606,7 @@ pub fn record(env: &Env<'_>, store: &Store, places: &Places) -> Result<()> {
     store.put("safety", &env.now.to_string())?;
     read_journal(env, store)?;
     read_bans(env, store)?;
+    read_alerts(env, store)?;
     read_blocked(env, store)?;
     shorten(env, store, places)
 }
@@ -538,6 +665,10 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
         .and_then(|t| serde_json::from_str::<Option<Vec<Vec<Value>>>>(&t).ok())
         .flatten()
         .map(|list| named(list, 2));
+    let noticed = store
+        .get("alerts")
+        .and_then(|t| serde_json::from_str::<Option<Vec<Value>>>(&t).ok())
+        .flatten();
     let mut log: Vec<Value> = Vec::new();
     for kind in ["cmd", "web"] {
         let found = env.history.and_then(|h| {
@@ -559,7 +690,7 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
     let ports = crate::offsite::OpenPorts::read(env.paths)
         .map(|p| json!({"at": p.at, "checked": p.checked, "v4": p.v4, "v6": p.v6}));
     Ok(json!({
-        "bans": bans, "blocked": blocked, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
+        "bans": bans, "noticed": noticed, "blocked": blocked, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
         "days": days, "ports": ports, "wanted": env.settings.ports, "log": log,
         "service": super::logins::read(env, country),
     }))
@@ -580,6 +711,37 @@ mod tests {
         })
         .to_string()
             + "\n"
+    }
+
+    /// V-681: the alerts of one address are one row; the block that still
+    /// runs shows until when.
+    #[test]
+    fn alerts_are_one_row_per_address() {
+        let found = noticed(
+            &crate::testing::json_fixture("web", "cscli-alerts.json"),
+            NOW,
+        )
+        .unwrap();
+        assert_eq!(found.len(), 1);
+        let row = &found[0];
+        assert_eq!(row[0], "203.0.113.9");
+        assert_eq!(row[1], "US");
+        assert_eq!(row[3], 2);
+        assert_eq!(row[4], 5);
+        assert_eq!(row[7], NOW + 4709);
+        assert_eq!(row[8].as_array().unwrap().len(), 2);
+        assert_eq!(
+            row[9],
+            json!([
+                "/administrator/.env",
+                "/phpinfo.php",
+                "/phpinfo",
+                "/info.php"
+            ])
+        );
+        assert_eq!(row[11], json!(["vpn.example.org"]));
+        assert_eq!(noticed("null", NOW), Some(Vec::new()));
+        assert_eq!(noticed("no json", NOW), None);
     }
 
     #[test]

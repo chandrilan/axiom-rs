@@ -56,6 +56,28 @@ const crowd = S => {
   text('ccap', B ? tr`${num(n)} decisions of its own in 30 days. The shared list of the community is not counted.` : tr('Without the program cscli on the server there is nothing to show.'));
   put('clist', (B || []).slice(0, 50).map(b => h('li', {}, h('span', {}, h('b', {}, raw(b[0])), h('small', {}, raw([from(b[6]), why(b[1])].filter(Boolean).join(', ')))), h('small', {}, tr`since ${stamp(b[2])}, until ${stamp(b[3])}`), lift('unban', b[0], b[0]))));
 };
+// ---- what CrowdSec noticed (V-681): [address, country, network, alerts,
+// events, first, last, blocked until, [[reason, count]], paths, programs, names]
+let by = 'reason';
+const open = new Set();
+const noticed = S => {
+  const L = S.noticed; $('csw').hidden = !L; if (!L) return;
+  text('cscap', L.length ? tr`${num(L.length)} addresses in 30 days, the latest first.` : tr('Nothing noticed in 30 days.'));
+  const counts = new Map(), add = (key, n) => key && counts.set(key, (counts.get(key) || 0) + n);
+  for (const a of L) { if (by === 'reason') for (const [r, n] of a[8]) add(why(r), n); else add(by === 'country' ? from(a[1]) : a[2], 1) }
+  put('csby', [['reason', 'Reason'], ['country', 'Country'], ['network', 'Network']].map(([k, x]) => h('button', { 'data-csby': k, 'data-k': 'cs:' + k, 'aria-pressed': String(by === k) }, x)));
+  put('cssum', [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([key, n]) => h('li', {}, h('span', {}, raw(key)), h('b', {}, num(n)))));
+  const line = (name, list) => list.length > 0 && h('p', {}, h('small', {}, tr(name) + ': '), h('small', {}, raw(list.join(', '))));
+  put('cslist', L.slice(0, 100).map(([ip, c, network, alerts, events, first, last, until, reasons, paths, programs, hosts]) => {
+    const blocked = until > AX.ui.data().at, fold = h('details', { 'data-cs': ip }, h('summary', {}, h('b', {}, raw(ip)), raw(' ' + [from(c), reasons.map(r => why(r[0])).join(', ')].filter(Boolean).join(', ')), blocked && h('span', { class: 'new' }, ' ' + tr`until ${stamp(until)}`)),
+      h('p', {}, h('small', {}, (first < last ? tr`first ${stamp(first)}, last ${stamp(last)}` : stamp(last)) + '. ' + tr`${num(events)} requests, reported ${num(alerts)} times.`)),
+      line('Network', network ? [network] : []), line('Asked for', paths), line('Names', hosts), line('Program', programs), blocked && lift('unban', ip, ip));
+    fold.open = open.has(ip);
+    return h('li', {}, fold);
+  }));
+};
+document.addEventListener('toggle', e => { const ip = e.target.dataset?.cs; if (ip) e.target.open ? open.add(ip) : open.delete(ip) }, true);
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-csby]'); if (b) { by = b.dataset.csby; noticed(AX.ui.data().safety) } });
 // Lifts a block; wish.js asks back and sends it.
 const lift = (what, key, name) => AX.ui.data().gate && h('button', { 'data-act': what, 'data-key': key, 'data-name': name, 'data-k': what + ':' + key }, tr('Unblock'));
 
@@ -85,5 +107,5 @@ const service = S => {
   put('lslist', L.rows.length ? L.rows.map(([at, right, user, how, ip, c]) => h('li', {}, h('span', {}, h('b', {}, raw(user)), h('small', {}, raw(place(ip, c)))), h('span', { class: right ? '' : 'new' }, tr(right ? 'right' : 'wrong') + ' ' + tr(HOW[how] || how), h('small', {}, at ? stamp(at) : '')))) : h('li', {}, 'No try yet.'));
 };
 
-AX.on('security', D => { const S = D.safety; ports(S); crowd(S); blocks(S); ssh(S); service(S); browsers(); ask() });
+AX.on('security', D => { const S = D.safety; ports(S); crowd(S); noticed(S); blocks(S); ssh(S); service(S); browsers(); ask() });
 }
