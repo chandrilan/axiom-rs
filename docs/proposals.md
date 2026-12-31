@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-708.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-710.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -24,6 +24,7 @@ What no row below says. Delete an entry when it is done or decided.
 | V-698 | Change | Web | On "Traffic" the three folded tables that 0.53.0 added (by service, per day and month, how busy the line was) become one fold "Volume" with a choice of the view. | Operator 2026-12-31 asked whether the pages are overloaded by now. The part about the two container charts is done; about the tables the operator is not sure yet. | open |
 | V-701 | Removal | Web | Take out the table "How busy the line was" (V-678) with its monthly counts. | Self-review 2026-12-31: seldom looked at, and the line in the network chart already shows the limit. | open |
 | V-707 | New | Web | Show the city of an address in "Security", read on the server from a city database (the one CrowdSec already keeps, or a free list fetched monthly); no address is sent to anybody. | Operator 2026-12-31: wants to see the city. Cities of data centres are often wrong; reading the database needs a small reader of its format. | open |
+| V-708 | Change | CI | The long job of the scenarios runs as two or three jobs at the same time, each with a part of the scenarios. | Operator 2026-12-31: a release should be through sooner. It is the only long part; building and the other scenarios already run side by side. | open |
 
 ## Rejected
 

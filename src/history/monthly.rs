@@ -65,7 +65,7 @@ fn report(history: &History, now: i64, zone: &TimeZone, month: &str, open: &[Str
             .filter_map(|e| {
                 let used = e.data.get("u")?.as_f64()?;
                 let free = e.data.get("f")?.as_f64()?;
-                (used + free > 0.0).then(|| used / (used + free) * 100.0)
+                (used + free > 0.0).then_some(used / (used + free) * 100.0)
             })
             .collect();
         let (Some(first), Some(last)) = (full.first(), full.last()) else {

@@ -18,6 +18,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Cockpit:** in the views of the last hour, "Received" or "Sent out" made the chart of the containers disappear; the live feed counts each way now, and a choice without values is not offered.
 
+### Internal
+
+- **Build:** Rust 1.101.0, newer libraries (rusqlite, sha2, signal-hook, flate2 and others) and install tool (V-709).
+
 ## 0.54.0 (2026-12-31)
 
 ### Before the update
