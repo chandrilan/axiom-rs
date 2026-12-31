@@ -56,7 +56,12 @@ impl Backup<'_> {
         .keep(
             &taken,
             &self.settings.daily_paths,
-            self.settings.daily_nights,
+            // V-741: nothing expires while no backup has confirmed it.
+            if env.paths.backup_unconfirmed_file().exists() {
+                36_500
+            } else {
+                self.settings.daily_nights
+            },
         );
         if !complete {
             env.logger

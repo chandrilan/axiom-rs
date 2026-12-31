@@ -457,54 +457,26 @@ impl<'a> Backup<'a> {
         Err(self.fail(Error::failure(reason)))
     }
 
-    /// Starts every group whose snapshot is taken. With a pulled update they
-    /// start with the old images (V-459); where those cannot be held, the
-    /// group loses its snapshot and stands while Borg reads (V-212).
+    /// Starts every group whose snapshot is taken, with the pulled images
+    /// if there are any (V-741): one restart, and the snapshot is from
+    /// before them. The update stage judges them.
     fn start_after_snapshots(
         &mut self,
         groups: &[Group],
-        views: &mut [Option<snapshot::View>],
+        views: &[Option<snapshot::View>],
     ) -> std::result::Result<(), RunFailure> {
         const REASON: &str = "A service did not start again after its snapshot.";
-        let files = |views: &[Option<snapshot::View>]| -> Vec<String> {
+        let taken = || {
             groups
                 .iter()
                 .zip(views)
                 .filter(|(_, view)| view.is_some())
-                .flat_map(|(group, _)| group.compose.iter().cloned())
-                .collect()
+                .map(|(group, _)| group)
         };
-        let lanes = |views: &[Option<snapshot::View>]| -> Vec<Vec<String>> {
-            groups
-                .iter()
-                .zip(views)
-                .filter(|(_, view)| view.is_some())
-                .map(|(group, _)| group.compose.clone())
-                .collect()
-        };
-        let (env, now) = (self.env, (self.clock)());
-        let started = files(views);
-        if crate::updates::containers::has_pulled(env, &started, now) {
-            let up = lanes(views);
-            let done =
-                crate::updates::containers::start_with_old_images(env, &started, now, || {
-                    // V-507: inside the window of the old images.
-                    self.services.raise(&up);
-                    self.start_or_fail(&started, REASON)
-                });
-            if let Some(done) = done {
-                return done;
-            }
-            for (group, view) in groups.iter().zip(views.iter_mut()) {
-                if crate::updates::containers::has_pulled(env, &group.compose, now)
-                    && let Some(mut view) = view.take()
-                {
-                    self.remove_snapshots(&mut view);
-                }
-            }
-        }
-        self.services.raise(&lanes(views));
-        self.start_or_fail(&files(views), REASON)
+        let lanes: Vec<Vec<String>> = taken().map(|group| group.compose.clone()).collect();
+        let files: Vec<String> = lanes.iter().flatten().cloned().collect();
+        self.services.raise(&lanes);
+        self.start_or_fail(&files, REASON)
     }
 
     /// Records what runs; nothing is stopped yet.
@@ -629,6 +601,25 @@ impl<'a> Backup<'a> {
 
     /// The end of a night in which `borg create` failed critically:
     /// everything is restored, nothing is pruned.
+    /// V-741: without a confirmed archive no further image is pulled and no
+    /// day of snapshots expires.
+    fn note_unconfirmed(&self, unconfirmed: bool) {
+        let file = self.env.paths.backup_unconfirmed_file();
+        let done = if unconfirmed {
+            crate::fsutil::write_atomic(&file, b"unconfirmed\n", 0o600).is_ok()
+        } else {
+            match std::fs::remove_file(&file) {
+                Ok(()) => true,
+                Err(error) => error.kind() == std::io::ErrorKind::NotFound,
+            }
+        };
+        if !done {
+            self.env
+                .logger
+                .warn("The note of the backup's confirmation could not be changed.");
+        }
+    }
+
     fn critical_failure(&mut self, status: i32) -> RunFailure {
         self.phase("restoring-services");
         if !self.restore_services(false) {
@@ -644,7 +635,7 @@ impl<'a> Backup<'a> {
             Level::Alert(Why::DataAtRisk),
             "AXIOM Borg backup failed",
             &format!(
-                "borg create exited with status {status}. Prune and compact were not run; updates are not part of this package."
+                "borg create exited with status {status}. Prune and compact were not run; updates are not part of this package. Images started tonight stay; no further ones are pulled and the day's snapshots are kept until a backup succeeds."
             ),
             None,
         );
@@ -1019,7 +1010,7 @@ impl<'a> Backup<'a> {
             .map(|(n, group)| self.snapshot_group(group, n))
             .collect();
         self.phase("starting-services");
-        self.start_after_snapshots(&groups, &mut views)?;
+        self.start_after_snapshots(&groups, &views)?;
         // V-470: what AXIOM saves itself is a snapshot of the day.
         self.keep_daily_snapshots(
             views
@@ -1039,15 +1030,9 @@ impl<'a> Backup<'a> {
             self.remove_snapshots(view);
         }
         if status >= 2 {
-            // V-212: no new image without a confirmed backup.
-            for group in &groups {
-                crate::updates::containers::hold_old_images(
-                    self.env,
-                    &group.compose,
-                    (self.clock)(),
-                );
-            }
+            self.note_unconfirmed(true);
         } else {
+            self.note_unconfirmed(false);
             create = create.max(status);
         }
         self.confirm_archives(made.as_ref(), &without);

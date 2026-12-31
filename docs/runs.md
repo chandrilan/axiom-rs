@@ -98,8 +98,8 @@ sequenceDiagram
 2. **Full disk** (97 %): a shorter retention frees space first; if that is not enough, no archive is made.
 3. **Record** what runs in the plan `backup-services`, so that a crash can be repaired.
 4. **Stop, snapshot, start.** Where data is not on Btrfs, that group stays stopped until the archive is written.
-5. **Old images** for this start: a group with a pulled update starts with the images it ran before; the new ones are put to use after the confirmed archive, in [Updates](#updates).
-6. **Create the archive.** A group without a confirmed archive keeps its old images: no new image without a confirmed backup.
+5. **New images** pulled earlier are used by this start; [Updates](#updates) judges them.
+6. **Create the archive.** If this fails, the started images stay, the day's snapshots do not expire and no further image is pulled until a backup succeeds.
 7. **Confirm** which services the archive holds; a service with a missing or empty path is an incident.
 8. **Clean up:** retention (30 days, 6 months), leftovers of interrupted runs, compact.
 
@@ -109,7 +109,7 @@ With AIO's own daily backup (the default), Nextcloud is not part of this run: th
 
 ## Updates
 
-Images are fetched **before** the backup and put to use **after** it, so the download does not count as downtime.
+Images are fetched **before** the backup and started right after its snapshot, so there is one restart and the download does not count as downtime.
 
 ```mermaid
 flowchart TD
@@ -133,7 +133,7 @@ flowchart TD
 ```
 
 - A rollback brings back **images only, never data**.
-- Without a confirmed backup from today no container is changed; already started new images go back.
+- Without a confirmed backup from today no further container is changed; what already runs a new image stays and is judged like any update.
 - The old image of every updated container is kept for 3 days (`axiom updates history`); afterwards only its registry digest, to pull it again.
 - Every night the Docker cleanup removes what nothing uses: stopped containers of no stack, images no container or managed Compose file names (only those their registry can give back), dangling images and the build cache. Never volumes.
 - Nextcloud apps are updated on their weekday, then every night until it works.

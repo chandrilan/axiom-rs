@@ -198,69 +198,12 @@ pub fn observe_restart(env: &Env<'_>, now: i64) {
     }
 }
 
-/// Whether an image was pulled for these files that they do not run yet.
-#[must_use]
-pub fn has_pulled(env: &Env<'_>, files: &[String], now: i64) -> bool {
-    let mut rollback = super::rollback::Rollback::new(env);
-    rollback.load_pending(now, PENDING_MAX_AGE).is_ok() && rollback.touches(files)
-}
-
-/// [`has_pulled`] for a dry run: it never removes an outdated record.
-#[must_use]
-pub fn would_update(env: &Env<'_>, files: &[String], now: i64) -> bool {
-    let fresh = std::fs::read_to_string(env.paths.image_pending_file()).is_ok_and(|text| {
-        text.lines()
-            .next()
-            .and_then(|l| l.strip_prefix("# pulled "))
-            .and_then(|n| n.trim().parse::<i64>().ok())
-            .is_some_and(|pulled| now - pulled <= PENDING_MAX_AGE)
-    });
-    fresh && has_pulled(env, files, now)
-}
-
-/// V-459, in the backup: a group starts right after its snapshot with the
-/// images it ran before; the pulled ones come in the update stage, after the
-/// confirmed archive. `start` runs with the old images. `false`: the images
-/// cannot be held, `start` did not run.
-pub fn start_with_old_images<T>(
-    env: &Env<'_>,
-    files: &[String],
-    now: i64,
-    start: impl FnOnce() -> T,
-) -> Option<T> {
-    let mut rollback = super::rollback::Rollback::new(env);
-    rollback.load_pending(now, PENDING_MAX_AGE).ok()?;
-    let pulled = rollback.hold_for_start(files)?;
-    let started = start();
-    rollback.release(&pulled);
-    Some(started)
-}
-
-/// V-212, in the backup: a group whose archive failed must not start with the
-/// image that was pulled for tonight. Before its services start again, the
-/// image references of its containers point back to the old images (the
-/// `candidate` tags), so `compose up` creates them from those. Without a
-/// pulled update nothing happens. Never fails.
-pub fn hold_old_images(env: &Env<'_>, files: &[String], now: i64) {
-    let mut rollback = super::rollback::Rollback::new(env);
-    if rollback.load_pending(now, PENDING_MAX_AGE).is_err() {
-        return;
-    }
-    let held = rollback.hold_old(files);
-    if held.is_empty() {
-        return;
-    }
-    env.logger.warn(&format!(
-        "The backup of these services failed, so they start with their old images: {}.",
-        held.join(", ")
-    ));
-}
-
 /// Phase 1: `axiom updates pull`.
 ///
 /// # Errors
 /// The reason that no container is updated tonight (a failed pull); the
 /// rollback images stay.
+#[allow(clippy::too_many_lines)]
 pub fn pull(
     env: &Env<'_>,
     lists: &Lists,
@@ -313,6 +256,12 @@ pub fn pull(
         }
     }
     rollback.clear_pending();
+    if env.paths.backup_unconfirmed_file().exists() {
+        env.logger.warn(
+            "The last backup is not confirmed: no image is pulled until one succeeds (V-741).",
+        );
+        return Ok(());
+    }
     if targets.is_empty() {
         env.logger
             .info("No Compose project is open for container updates; nothing is pulled.");
@@ -696,38 +645,31 @@ impl Updates<'_> {
                 .info(&format!("Container update skipped: {reason}."));
             return Ok(());
         }
-        // V-147: a night without a confirmed backup changes no container. The
-        // restart after a failed backup may already have started the pulled
-        // images; they go back to the old ones.
-        if !self.backup_today() {
-            let reverted = self.rollback.revert();
+        // V-147, V-741: without a confirmed backup from today no container is
+        // changed any more. What the start after the snapshot already runs
+        // stays and is judged like any update.
+        let confirmed = self.backup_today();
+        if !confirmed && self.rollback.observe(now, PENDING_MAX_AGE).is_empty() {
             self.rollback.clear_pending();
-            let outcome = format!(
-                "Put back the old image of: {}. Could not put back: {}.",
-                or_none(&reverted.done),
-                or_none(&reverted.failed)
-            );
-            self.env.logger.warn(&format!(
-                "No confirmed backup from today: the container update is skipped. {outcome}"
-            ));
+            self.env
+                .logger
+                .warn("No confirmed backup from today: the container update is skipped.");
             self.env.notify.notify(
-                if reverted.failed.is_empty() {
-                    Level::Info
-                } else {
-                    Level::Alert(Why::ActionNeeded("docker compose ls"))
-                },
+                Level::Info,
                 "AXIOM container update skipped: no backup from today",
-                &format!(
-                    "The pulled images are not used without a confirmed backup of today; the next night pulls again. {outcome}"
-                ),
+                "The pulled images are not used without a confirmed backup of today; a later night pulls again.",
                 None,
             );
+            return Ok(());
+        }
+        // `observe` only looked: take the record up again for the judgement.
+        if !confirmed && self.rollback.load_pending(now, PENDING_MAX_AGE).is_err() {
             return Ok(());
         }
         self.phase("containers-up");
         let mut all: Vec<String> = updated_files(self.lists).into_iter().cloned().collect();
         let mut problems = Vec::new();
-        for file in &all {
+        for file in all.iter().filter(|_| confirmed) {
             let out = self.docker_call(UP_LIMIT, &["compose", "-f", file, "up", "-d"]);
             if !out.success() {
                 problems.push(format!(
@@ -749,7 +691,7 @@ impl Updates<'_> {
                     "--no-deps",
                 ];
                 up.extend(extra.services.iter().map(String::as_str));
-                if !self.docker_call(UP_LIMIT, &up).success() {
+                if confirmed && !self.docker_call(UP_LIMIT, &up).success() {
                     problems.push(format!("docker compose up -d failed for {}", extra.file));
                 }
                 all.push(extra.file);

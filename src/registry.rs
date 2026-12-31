@@ -343,6 +343,12 @@ pub const ITEMS: &[Item] = &[
         "day of the last Nextcloud app update that ended well (V-213)",
     ),
     item(
+        "backup-unconfirmed",
+        State,
+        "backup",
+        "there while the last backup is not confirmed: no image is pulled, no day of snapshots expires (V-741)",
+    ),
+    item(
         "image-pending.tsv",
         State,
         "updates",

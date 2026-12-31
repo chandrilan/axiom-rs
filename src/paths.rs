@@ -195,6 +195,12 @@ impl Paths {
         self.state_dir().join("image-pending.tsv")
     }
 
+    /// V-741: there while the last backup is not confirmed.
+    #[must_use]
+    pub fn backup_unconfirmed_file(&self) -> PathBuf {
+        self.state_dir().join("backup-unconfirmed")
+    }
+
     /// The day of the last Nextcloud app update that ended well
     /// (`apps-last-success`); the update is due again from the next weekday
     /// on until it has worked (V-213).

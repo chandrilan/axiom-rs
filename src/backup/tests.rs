@@ -609,7 +609,7 @@ fn a_critical_borg_create_restores_the_services_and_skips_prune_and_compact() {
     assert_eq!(sent[0].1, "AXIOM Borg backup failed");
     assert_eq!(
         sent[0].2,
-        "borg create exited with status 2. Prune and compact were not run; updates are not part of this package."
+        "borg create exited with status 2. Prune and compact were not run; updates are not part of this package. Images started tonight stay; no further ones are pulled and the day's snapshots are kept until a backup succeeds."
     );
     assert!(w.bench.paths.state_dir().join("evidence").is_dir());
 }

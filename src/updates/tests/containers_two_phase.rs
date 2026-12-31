@@ -675,24 +675,30 @@ fn a_blocked_aio_gate_still_settles_the_restarted_containers() {
         &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
     );
     answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+    answer(
+        r,
+        PS_ALL,
+        0,
+        &format!("web|running|Up 5 seconds (healthy)|{FILE}\n"),
+    );
     let failure = rig.run().unwrap_err();
     assert_eq!(
         failure.error.message(),
         "AIO is not in a verified safe state; apt updates were not started."
     );
+    // V-741: the image that runs since the snapshot stays; nothing is put back.
     assert!(
-        rig.titles()
-            .contains(&"AXIOM container update skipped: no backup from today".to_owned()),
+        !rig.calls().iter().any(|c| c.contains("--force-recreate")),
         "{:?}",
-        rig.titles()
+        rig.calls()
     );
 }
 
-/// V-147: no confirmed backup of today, the restart after the failed
-/// backup already started the pulled image: it goes back, nothing else
-/// is restarted.
+/// V-147, V-741: no confirmed backup of today, the start after the
+/// snapshot already runs the pulled image: it stays and is judged, nothing
+/// is started.
 #[test]
-fn without_a_backup_from_today_no_container_is_updated() {
+fn without_a_backup_from_today_the_running_new_image_stays() {
     let mut rig = Rig::new();
     rig.lists.compose = vec![FILE.to_owned()];
     pending(&rig, NOW - 3600);
@@ -714,27 +720,62 @@ fn without_a_backup_from_today_no_container_is_updated() {
     answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
     answer(
         r,
-        &format!(
-            "docker compose -p proj -f {FILE} up -d --no-deps --force-recreate --pull never web"
-        ),
+        PS_ALL,
+        0,
+        &format!("web|running|Up 5 seconds (healthy)|{FILE}\n"),
+    );
+    answer(
+        r,
+        &format!("docker tag {} axiom-rollback/web:previous", old()),
         0,
         "",
     );
     stage(&mut rig).unwrap();
-    assert!(
-        rig.titles()
-            .contains(&"AXIOM container update skipped: no backup from today".to_owned())
-    );
     let calls = rig.calls();
-    assert!(
-        calls
-            .iter()
-            .any(|c| c.contains("--force-recreate --pull never web"))
-    );
-    assert!(
-        !calls
-            .iter()
-            .any(|c| c.ends_with(&format!("-f {FILE} up -d")))
-    );
+    assert!(!calls.iter().any(|c| c.contains(" up ")), "{calls:?}");
     assert!(!rig.bench.paths.image_pending_file().exists());
+}
+
+/// V-741: after a failed backup no further image is pulled.
+#[test]
+fn an_unconfirmed_backup_stops_the_pull() {
+    let mut rig = Rig::new();
+    rig.lists.compose = vec![FILE.to_owned()];
+    pulled_rig(&rig);
+    rig.bench
+        .write("var/lib/axiom/backup-unconfirmed", "unconfirmed\n");
+    pull_result(&rig).unwrap();
+    assert!(!rig.calls().iter().any(|c| c.contains(" pull ")));
+}
+
+/// V-741: the new image that runs without a confirmed backup still goes back
+/// if it is not healthy.
+#[test]
+fn an_unhealthy_new_image_goes_back_even_without_a_backup() {
+    let mut rig = Rig::new();
+    rig.lists.compose = vec![FILE.to_owned()];
+    pending(&rig, NOW - 3600);
+    rig.bench.write(
+        "var/lib/axiom/last-successful-backup",
+        &format!(
+            "format=1\ntimestamp={}\nhostname=h\nrun_id=r\n",
+            NOW - 3 * 86_400
+        ),
+    );
+    let r = &rig.bench.runner;
+    answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+    answer(
+        r,
+        INSPECT,
+        0,
+        &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+    );
+    answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+    answer(r, PS_ALL, 0, &format!("web|exited|Exited (1) now|{FILE}\n"));
+    assert!(stage(&mut rig).is_err());
+    assert!(
+        rig.calls()
+            .iter()
+            .any(|c| c == "docker tag axiom-rollback/web:candidate img:1")
+    );
 }
