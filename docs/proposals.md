@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-714.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-716.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -21,6 +21,8 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-714 | Change | Web | After a restart the overview keeps showing how it went and what is still coming (recovery, containers that start, services still missing) until everything runs. | Operator 2026-12-31: right after the reboot of the night nothing of it was to be seen, only services marked as missing. For the release after 0.55.0. | approved |
+| V-715 | Change | Monitor | "smartctl is not installed" and "the kernel log could not be read" say why the call failed (missing, took too long, refused), and a call that fails in the first minutes after a boot is tried again before it becomes a finding. | 2026-12-31: both stood on the page two minutes after a reboot; the cause on the server is not confirmed yet. | open |
 
 ## Rejected
 
