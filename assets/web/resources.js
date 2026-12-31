@@ -86,7 +86,7 @@ const asked = new Set();
 const SHORT = { m1: 60, m10: 600, m30: 1800, hour: 3600 }; // seconds
 // What a value of the stream holds behind its time, then every container.
 const COLUMNS = ['cpu', 'mem.used', 'swap.used', 'disk.read', 'disk.write', 'load', 'net.in', 'net.out', 'psi.cpu', 'psi.mem', 'psi.io', 'iowait', 'mem.cache'];
-const EACH = ['cpu', 'mem', 'swap', 'io', 'net', 'psi'];
+const EACH = ['cpu', 'mem', 'swap', 'io', 'net', 'psi', 'rx', 'tx'];
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
 const kept = (k, list, other) => { try { const v = localStorage.getItem(k); return list.includes(v) ? v : other } catch { return other } };
 const SHOW = [['total', 'Total'], ['container', 'Per container'], ['project', 'Per project']];
@@ -382,7 +382,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // A filter needs the single ones: under "Total" it shows the containers.
   const q = words().length > 0, mode = show === 'total' && (q || id === 'netc') ? (by === 'project' ? 'project' : 'container') : show;
   let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = mode !== 'total' && !k && id !== 'net' ? tr('Server only') : '';
-  const split = mode !== 'total' && k ? users(v, id === 'netc' ? way : k, mode) : [];
+  // A choice without values in this range is not offered, and the chart stays.
+  const ways = id === 'netc' ? WAYS.filter(w => w[0] === 'net' || users(v, w[0], mode === 'total' ? 'container' : mode).length) : [], shownWay = ways.some(w => w[0] === way) ? way : 'net';
+  const split = mode !== 'total' && k ? users(v, id === 'netc' ? shownWay : k, mode) : [];
   if (split.length && id === 'psi') {
     // Times spent waiting cannot be added up: a line for each of the worst.
     const found = split.filter(x => fits(x.name, mode));
@@ -411,7 +413,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     if (server) { highs = v.max[lines[0][0]]; peak = Math.max(...known(highs)) }
     else if (v.raw) { const each = users(v.raw, k, mode); peak = Math.max(0, ...Array.from({ length: v.raw.n }, (_, i) => sum(each, x => x.line[i] || 0))) }
     shown = [];
-    note = id === 'netc' && way !== 'net' ? tr(way === 'rx' ? 'Received' : way === 'tx' ? 'Sent out' : 'With the home network, the internet and the VPN') : BOTH[id] ? tr(BOTH[id]) : '';
+    note = id === 'netc' && shownWay !== 'net' ? tr(shownWay === 'rx' ? 'Received' : shownWay === 'tx' ? 'Sent out' : 'With the home network, the internet and the VPN') : BOTH[id] ? tr(BOTH[id]) : '';
   }
   if (!shown.length && !areas.length) return null;
   // What has moved since the start of the server, where the chart is of that.
@@ -444,7 +446,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Full screen'), 'aria-label': tr('Full screen') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), id === 'netc' && h('div', { class: 'chips' }, WAYS.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(way === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id]) + (mode !== 'total' && HELP_SPLIT[id] ? ' ' + tr(HELP_SPLIT[id]) : '')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, tr(HELP[id]) + (mode !== 'total' && HELP_SPLIT[id] ? ' ' + tr(HELP_SPLIT[id]) : '')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;

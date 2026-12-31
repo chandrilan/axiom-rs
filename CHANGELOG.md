@@ -2,6 +2,16 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.55.0 (2026-12-31)
+
+### Before the update
+
+- Nothing to do.
+
+### Fixed
+
+- **Cockpit:** in the views of the last hour, "Received" or "Sent out" made the chart of the containers disappear; the live feed counts each way now, and a choice without values is not offered.
+
 ## 0.54.0 (2026-12-31)
 
 ### Before the update

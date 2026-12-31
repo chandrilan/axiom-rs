@@ -43,7 +43,7 @@ const COLUMNS: [&str; 13] = [
     "mem.cache",
 ];
 /// What follows for every container as `name=a;b;…`.
-const PER_CONTAINER: [&str; 6] = ["cpu", "mem", "swap", "io", "net", "psi"];
+const PER_CONTAINER: [&str; 8] = ["cpu", "mem", "swap", "io", "net", "psi", "rx", "tx"];
 
 #[must_use]
 pub fn dir(paths: &Paths) -> PathBuf {
