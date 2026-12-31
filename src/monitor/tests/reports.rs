@@ -324,9 +324,9 @@ fn a_rare_job_stays_reported_and_a_lost_slot_is_named() {
         reason: Some("duplicate key X"),
         ..Default::default()
     };
-    b.write("run/axiom/defer-storage-scrub", "100\n");
+    b.write("var/lib/axiom/defer-storage-scrub", "100\n");
     assert!(job("storage-scrub", bad).unwrap().ok, "will be made up");
-    b.write("run/axiom/defer-storage-scrub", "");
+    b.write("var/lib/axiom/defer-storage-scrub", "");
     let lost = job("storage-scrub", bad).unwrap();
     assert!(
         !lost.ok && lost.detail.contains("schedule run storage-scrub"),

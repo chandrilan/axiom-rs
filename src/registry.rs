@@ -656,7 +656,12 @@ pub const ITEMS: &[Item] = &[
         "web",
         "processor time the runs of a one-shot unit used, for the cockpit",
     ),
-    item("defer-*", Run, "defer", "a deferred job waits for a retry"),
+    item(
+        "defer-*",
+        State,
+        "defer",
+        "a job that was put off or cut off waits for the tick to start it again",
+    ),
     item(
         "recovery-attempts-*",
         Run,
@@ -936,7 +941,7 @@ mod tests {
     #[test]
     fn families_and_unknown_files_are_told_apart() {
         assert!(known(State, "incident-20261210T020401-x.txt"));
-        assert!(known(Run, "defer-previews"));
+        assert!(known(State, "defer-previews"));
         assert!(!known(Run, "history.db"));
         assert!(known(State, "history.db-wal"));
         let dir = tempfile::tempdir().unwrap();

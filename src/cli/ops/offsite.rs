@@ -320,14 +320,6 @@ pub(in crate::cli) fn storage(
     code
 }
 
-/// Asks the tick to start `job` again; it tries every minute.
-fn later(paths: &Paths, job: &str) {
-    let tick = std::env::var("AXIOM_TICK_JOB").ok();
-    let new_slot = std::env::var_os("AXIOM_TICK_NEW_SLOT").is_some();
-    let now = Timestamp::now().as_second();
-    let _ = crate::defer::mark(paths, job, tick.as_deref(), new_slot, now);
-}
-
 /// `axiom storage tidy [--dry-run]` (V-654). It never runs beside a
 /// defragmentation; what maintenance puts off the tick starts again (V-739).
 fn tidy(
@@ -353,13 +345,13 @@ fn tidy(
         return crate::pi::EXIT_BUSY;
     };
     let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
-    if !dry && let Some(reason) = busy() {
-        later(paths, "storage-tidy");
-        say(&format!("storage tidy: not now, {reason}."));
-        return 0;
-    }
     if !dry {
-        crate::defer::clear(paths, "storage-tidy");
+        if let Some(reason) = crate::defer::put_off(paths, &locks, "storage-tidy") {
+            say(&format!("storage tidy: not now, {reason}."));
+            return 0;
+        }
+        // Noted while it runs: a restart starts it anew (V-738).
+        crate::defer::again(paths, "storage-tidy");
     }
     let words = |text: &str| {
         text.split_whitespace()
@@ -390,7 +382,9 @@ fn tidy(
     }
     let now = clock.now;
     if stopped.get() {
-        later(paths, "storage-tidy");
+        crate::defer::again(paths, "storage-tidy");
+    } else if !dry {
+        crate::defer::done(paths, "storage-tidy");
     }
     // A run that was put off midway keeps what it had rewritten.
     let mut lines = lines;
@@ -424,8 +418,7 @@ fn defrag(services: &super::Services, paths: &Paths, dry: bool, say: &dyn Fn(&st
         return crate::pi::EXIT_BUSY;
     };
     let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
-    if !dry && let Some(reason) = busy() {
-        later(paths, "storage-defrag");
+    if !dry && let Some(reason) = crate::defer::put_off(paths, &locks, "storage-defrag") {
         say(&format!("storage defrag: not now, {reason}."));
         return 0;
     }
@@ -447,7 +440,7 @@ fn defrag(services: &super::Services, paths: &Paths, dry: bool, say: &dyn Fn(&st
     .run(chosen, dry);
     // Still noted: maintenance cut the pass off.
     if !dry && record.exists() {
-        later(paths, "storage-defrag");
+        crate::defer::again(paths, "storage-defrag");
     }
     code
 }

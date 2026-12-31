@@ -33,6 +33,7 @@ flowchart TD
     F --> G([Write the tick status])
 ```
 
+- What waits for maintenance or is cut off by a restart is noted on disk and started again: own scripts (`when-idle`, `exclusive` wait), `storage defrag`, `storage tidy`, the scrub, the backup check, a storage node's apt job.
 - A missed slot is made up within the job's catch-up window (nightly: 2 hours). A start that failed is tried again within it.
 - If the state file cannot be written, the tick holds the state in `/run` and writes it later, so that no slot runs twice. A reboot forgets what is held.
 - `schedule JOB once TIME` moves only the next run; `schedule pause` stops a job until `resume`.

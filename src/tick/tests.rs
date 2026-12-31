@@ -482,7 +482,7 @@ fn a_deferred_job_is_started_again_every_minute_for_half_an_hour() {
         &state_with(&["probe|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-probe",
+        "var/lib/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T03:00:05Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
@@ -506,15 +506,15 @@ fn a_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
         &state_with(&["probe|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-probe",
+        "var/lib/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T04:00:00Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
-    assert_eq!(rig.bench.read("run/axiom/defer-probe"), "");
+    assert_eq!(rig.bench.read("var/lib/axiom/defer-probe"), "");
     assert!(rig.calls().iter().all(|c| c.1[0].1 != "probe"));
 
     rig.bench.write(
-        "run/axiom/defer-probe",
+        "var/lib/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T03:01:00Z")),
     );
     let _held = rig
@@ -525,7 +525,7 @@ fn a_future_deferral_is_cleared_and_a_paused_or_running_job_waits() {
     rig.run("2026-12-10T03:01:30Z", Mode::Run).unwrap();
     assert!(rig.calls().iter().all(|c| c.1[0].1 != "probe"));
     assert!(
-        !rig.bench.read("run/axiom/defer-probe").is_empty(),
+        !rig.bench.read("var/lib/axiom/defer-probe").is_empty(),
         "kept for later"
     );
 }
@@ -539,7 +539,7 @@ fn a_deferred_job_is_started_again_however_long_it_has_waited() {
     );
     // Deferred ten hours ago (a long backup): still retried.
     rig.bench.write(
-        "run/axiom/defer-probe",
+        "var/lib/axiom/defer-probe",
         &format!("{}\n", at("2026-12-09T17:00:00Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
@@ -555,7 +555,7 @@ fn a_retry_that_cannot_start_is_logged() {
         &state_with(&["probe|2026-12-10T03:00|1796871600|started|"]),
     );
     rig.bench.write(
-        "run/axiom/defer-probe",
+        "var/lib/axiom/defer-probe",
         &format!("{}\n", at("2026-12-10T03:00:05Z")),
     );
     rig.run("2026-12-10T03:01:10Z", Mode::Run).unwrap();
@@ -1127,7 +1127,7 @@ fn a_job_that_met_an_invalid_configuration_is_made_up_within_its_window() {
             &state_with(&[&format!("storage-scrub|2026-12-01T06:00|{slot}|started|")]),
         );
         rig.bench
-            .write("run/axiom/defer-storage-scrub", &format!("{slot}\n"));
+            .write("var/lib/axiom/defer-storage-scrub", &format!("{slot}\n"));
         let end = crate::jobresult::End {
             code: 3,
             bad_config: true,

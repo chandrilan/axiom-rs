@@ -41,8 +41,35 @@ pub fn maintenance_wait_reason(paths: &Paths, locks: &Locks) -> Option<String> {
 }
 
 fn note(paths: &Paths, job: &str) -> PathBuf {
-    paths.run_dir().join(format!("defer-{job}"))
+    paths.state_dir().join(format!("defer-{job}"))
 }
+
+/// [`mark`] for the job this process was started for by the tick.
+pub fn again(paths: &Paths, job: &str) {
+    let tick = std::env::var("AXIOM_TICK_JOB").ok();
+    let new_slot = std::env::var_os("AXIOM_TICK_NEW_SLOT").is_some();
+    let now = jiff::Timestamp::now().as_second();
+    let _ = mark(paths, job, tick.as_deref(), new_slot, now);
+}
+
+/// The one rule of a job that waits for maintenance (V-738): the reason if it
+/// has to, and then the tick starts it again.
+#[must_use]
+pub fn put_off(paths: &Paths, locks: &Locks, job: &str) -> Option<String> {
+    let reason = maintenance_wait_reason(paths, locks)?;
+    again(paths, job);
+    Some(reason)
+}
+
+/// The job ran to its end. A shutdown keeps the note, so that the tick starts
+/// it anew after the boot (V-738).
+pub fn done(paths: &Paths, job: &str) {
+    if crate::signals::pending() != Some(SIGTERM) {
+        clear(paths, job);
+    }
+}
+
+const SIGTERM: i32 = 15;
 
 /// The job asks to be started again. `true`: the note was written now (the
 /// caller says so once); `false`: it was already pending or the run was not
@@ -66,8 +93,8 @@ pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, new_slot: bool, no
             return false;
         }
     }
-    if fs::symlink_metadata(paths.run_dir()).is_err()
-        && fsutil::create_private_dir(&paths.run_dir()).is_err()
+    if fs::symlink_metadata(paths.state_dir()).is_err()
+        && fsutil::create_private_dir(&paths.state_dir()).is_err()
     {
         return false;
     }

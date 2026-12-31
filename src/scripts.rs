@@ -479,6 +479,8 @@ pub fn run(
         ("AXIOM_JOB".to_owned(), name.to_owned()),
     ];
     command.cwd = script.parent().map(Path::to_owned);
+    // Noted while it runs: a restart starts the script anew (V-738).
+    let _ = defer::mark(env.paths, name, tick.job.as_deref(), true, env.now);
     let output = run_or_stop(
         env.runner,
         logger,
@@ -492,7 +494,7 @@ pub fn run(
         defer_run(env, name, tick, "the script asks for a later start");
         return Ok(true);
     }
-    defer::clear(env.paths, name);
+    defer::done(env.paths, name);
     if output.success() {
         succeeded(env, name);
         return Ok(true);

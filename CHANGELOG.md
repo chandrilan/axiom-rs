@@ -9,6 +9,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Backup, updates:** the start after the snapshot already uses the pulled images, so containers restart once. If the backup then fails they stay, the day's snapshots are kept and no further image is pulled until a backup succeeds. (V-741)
 
 ### Fixed
+- **Schedule:** what was put off survives a restart; own scripts, the backup check and `storage tidy` that a restart cuts off are started again; a storage node's apt job that meets maintenance is started again instead of failing. (V-738)
 - **Storage:** a Btrfs scrub that a restart cut off goes on after the boot. (V-737)
 - **Storage:** `storage tidy` that meets maintenance is started again afterwards instead of being lost for a week. (V-739)
 

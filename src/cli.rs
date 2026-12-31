@@ -131,7 +131,10 @@ pub fn run(
 /// defragmentation do that themselves, because they may ask for another one.
 fn settle_deferral(paths: &Paths, args: &[String], job: &str) {
     let asks_itself = args.first().is_some_and(|word| word == "script")
-        || matches!(args, [group, job, ..] if group == "storage" && (job == "defrag" || job == "tidy"));
+        || matches!(args, [group, job, ..]
+            if (group == "storage" && (job == "defrag" || job == "tidy"))
+                || (group == "backup" && job == "check")
+                || (group == "updates" && job == "run"));
     if !asks_itself {
         crate::defer::clear(paths, job);
     }
