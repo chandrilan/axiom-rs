@@ -1,0 +1,116 @@
+{
+ "nftables": [
+  {
+   "metainfo": {
+    "version": "1.0.9",
+    "json_schema_version": 1
+   }
+  },
+  {
+   "counter": {
+    "family": "inet",
+    "name": "internet_in",
+    "table": "axiom_count",
+    "packets": 0,
+    "bytes": 0
+   }
+  },
+  {
+   "counter": {
+    "family": "inet",
+    "name": "internet_out",
+    "table": "axiom_count",
+    "packets": 0,
+    "bytes": 0
+   }
+  },
+  {
+   "counter": {
+    "family": "inet",
+    "name": "home_in",
+    "table": "axiom_count",
+    "packets": 2,
+    "bytes": 1104
+   }
+  },
+  {
+   "counter": {
+    "family": "inet",
+    "name": "home_out",
+    "table": "axiom_count",
+    "packets": 2,
+    "bytes": 1584
+   }
+  },
+  {
+   "counter": {
+    "family": "inet",
+    "name": "vpn_in",
+    "table": "axiom_count",
+    "packets": 0,
+    "bytes": 0
+   }
+  },
+  {
+   "counter": {
+    "family": "inet",
+    "name": "vpn_out",
+    "table": "axiom_count",
+    "packets": 0,
+    "bytes": 0
+   }
+  },
+  {
+   "set": {
+    "name": "near4",
+    "elem": [
+     "255.255.255.255"
+    ]
+   }
+  },
+  {
+   "set": {
+    "family": "inet",
+    "name": "c_in",
+    "table": "axiom_count",
+    "type": "ipv4_addr",
+    "flags": [
+     "dynamic"
+    ],
+    "elem": [
+     {
+      "elem": {
+       "val": "172.18.0.2",
+       "counter": {
+        "packets": 2,
+        "bytes": 1104
+       }
+      }
+     }
+    ]
+   }
+  },
+  {
+   "set": {
+    "family": "inet",
+    "name": "c_out",
+    "table": "axiom_count",
+    "type": "ipv4_addr",
+    "flags": [
+     "dynamic"
+    ],
+    "elem": [
+     {
+      "elem": {
+       "val": "172.18.0.2",
+       "counter": {
+        "packets": 2,
+        "bytes": 1584
+       }
+      }
+     }
+    ]
+   }
+  }
+ ]
+}

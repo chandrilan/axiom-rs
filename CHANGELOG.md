@@ -12,6 +12,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Storage:** once a week the folders of the databases, or those in `DEFRAG_FOLDERS`, are measured and rewritten where much is allocated but in no file; folders a defragmentation left out are reported (V-654).
 - **Cockpit:** the network of the containers shows received and sent together or each on its own; each way counted from this version on (V-677).
+- **Cockpit:** under "Network": received and sent by internet, home network and VPN, and per container with the outside, counted by a table of AXIOM in nftables that only counts (V-674, V-673).
+- **Cockpit:** "Traffic" shows per month how often the line was free, partly used or full; needs `line_down_mbit` and `line_up_mbit` under `[web]` (V-678).
 - **Cockpit:** "Security" lists the addresses CrowdSec noticed in 30 days, one row each with its reasons, the paths it asked for and a way to unblock, and counts them by reason, country and network (V-681).
 
 ## 0.52.0 (2026-12-31)

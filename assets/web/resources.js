@@ -26,6 +26,9 @@ const CHARTS = [
   ['net', 'Network to the outside', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
   // Only split by container or project: it has no line of the server.
   ['netc', 'Network of the containers', rate, []],
+  // From the counting table of AXIOM in the firewall (V-674, V-673).
+  ['netsplit', 'Internet and home network', rate, [['net.internet.in', 'Internet: received', '--line2'], ['net.internet.out', 'Internet: sent out', '--traffic'], ['net.home.in', 'Home network: received', light('--line2')], ['net.home.out', 'Home network: sent out', light('--traffic')], ['net.vpn.in', 'VPN: received', '--line1'], ['net.vpn.out', 'VPN: sent out', light('--line1')]]],
+  ['netx', 'Containers and the outside', rate, []],
   ['temp', 'Temperature', degrees, [['temp.cpu', 'Processor', '--bad'], ['temp.disk', 'Warmest disk', '--line1']]],
   ['sensors', 'All sensors', degrees, 'temp.'],
   ['fans', 'Fans', v => num(Math.round(v)) + ' rpm', 'fan.'],
@@ -39,7 +42,7 @@ const CHARTS = [
 const AREAS = [
   ['Processor', 'cpu', ['psi', 'load']],
   ['RAM', 'mem', ['swap']],
-  ['Network', 'net', ['req', 'slow']],
+  ['Network', 'net', ['netsplit', 'netx', 'req', 'slow']],
   ['Disks', 'volio', ['busy', 'wait', 'queue', 'iotime', 'disk']],
   ['Space used', 'use', []],
   ['Temperature', 'temp', ['sensors', 'fans']],
@@ -61,6 +64,8 @@ const HELP = {
   iotime: 'The time all reads and writes took together, against the time that passed. Above 100 % several ran at once.',
   queue: 'How many reads and writes were under way or waiting at once, on average.',
   wait: 'How long one read or write takes, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
+  netsplit: 'What goes through the network cards and the VPN, by the address at the other end. Traffic of the VPN also shows as what carries it, in the home network or the internet.',
+  netx: 'What each container exchanged with the home network, the internet and the VPN. A container behind the reverse proxy talks only to the proxy.',
   net: 'What goes through the network cards of the server: to the internet and the home network. Traffic between containers is not in it.',
   netc: 'What each container receives and sends, added up, also among the containers: the same data counts at both ends, so the sum is far more than what leaves the server.',
   temp: 'The hottest sensor of the processor and of the disks.',
@@ -364,7 +369,7 @@ const times = (v, count) => {
 };
 
 // What a split chart adds up, where the server has two lines.
-const BOTH = { disk: 'Read and written together', netc: 'Received and sent together, counted at both ends' };
+const BOTH = { disk: 'Read and written together', netc: 'Received and sent together, counted at both ends', netx: 'Received and sent together' };
 
 // V-677: the containers' network together or one way only.
 let way = 'net';
@@ -375,9 +380,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     lines = all.map(k => [k, k.slice(lines.length), colour(k)]);
   } else lines = lines.map(([k, name, col]) => [k, tr(name), col]);
   lines = lines.filter(l => known(v.avg[l[0]] || []).length);
-  const k = Object.keys(KINDS).find(k => KINDS[k][2] === id);
+  const k = id === 'netx' ? 'x' : Object.keys(KINDS).find(k => KINDS[k][2] === id);
   // A filter needs the single ones: under "Total" it shows the containers.
-  const q = words().length > 0, mode = show === 'total' && q ? (by === 'project' ? 'project' : 'container') : show;
+  const q = words().length > 0, mode = show === 'total' && (q || id === 'netx') ? (by === 'project' ? 'project' : 'container') : show;
   let shown = lines, areas = [], overlay = null, peak = null, highs = null, note = mode !== 'total' && !k && id !== 'net' ? tr('Server only') : '';
   const split = mode !== 'total' && k ? users(v, id === 'netc' ? way : k, mode) : [];
   if (split.length && id === 'psi') {

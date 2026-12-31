@@ -7,6 +7,7 @@
 
 pub mod backups;
 pub mod caddy;
+mod count;
 pub mod country;
 pub mod databases;
 pub mod door;

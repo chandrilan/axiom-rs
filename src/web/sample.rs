@@ -119,9 +119,15 @@ pub(super) fn rates(
         found.push(("cpu".to_owned(), (all - idle) / all * 100.0));
         found.push(("iowait".to_owned(), wait / all * 100.0));
     }
-    for key in ["net.in", "net.out", "disk.read", "disk.write"] {
+    for key in ["disk.read", "disk.write"] {
         if let Some(bytes) = step(key) {
             found.push((key.to_owned(), bytes / seconds));
+        }
+    }
+    // Also those of the counting table (V-674).
+    for key in new.keys().filter(|k| k.starts_with("net.")) {
+        if let Some(bytes) = step(key) {
+            found.push((key.clone(), bytes / seconds));
         }
     }
     for key in new.keys().filter(|k| k.starts_with("vol.")) {
@@ -139,7 +145,7 @@ pub(super) fn rates(
                 if percent >= UNIT_LEAST.0 {
                     found.push((key.clone(), percent));
                 }
-            } else if ["c.io:", "c.net:", "c.rx:", "c.tx:"]
+            } else if ["c.io:", "c.net:", "c.rx:", "c.tx:", "c.x:"]
                 .iter()
                 .any(|p| key.starts_with(p))
             {
@@ -703,6 +709,7 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
     let root = env.paths.root();
     let mut new = counters(root);
     new.extend(disks(root));
+    super::count::add(env, &mut new);
     let mut values = memory(root);
     values.extend(temperatures(root));
     values.extend(volume_values(root, &mounts(env), &mut new));
@@ -749,6 +756,7 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         &serde_json::to_string(&(env.now, &new)).unwrap_or_default(),
     )?;
     values.extend(projects(&values, found));
+    super::count::tally(env, store, &values)?;
     store.measure(env.now, &values)
 }
 

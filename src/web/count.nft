@@ -1,0 +1,41 @@
+table inet axiom_count {
+  counter internet_in {}
+  counter internet_out {}
+  counter home_in {}
+  counter home_out {}
+  counter vpn_in {}
+  counter vpn_out {}
+  set near4 { type ipv4_addr; flags interval; elements = { 10.0.0.0/8, 100.64.0.0/10, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16, 224.0.0.0/4, 255.255.255.255 } }
+  set near6 { type ipv6_addr; flags interval; elements = { fc00::/7, fe80::/10, ff00::/8 } }
+  set c_in { type ipv4_addr; flags dynamic; size 4096; counter; }
+  set c_out { type ipv4_addr; flags dynamic; size 4096; counter; }
+  chain received {
+    type filter hook prerouting priority -350; policy accept;
+    iifname "lo" return
+    iifname "br-*" return
+    iifname "docker*" return
+    iifname "veth*" return
+    iifname "tailscale*" counter name vpn_in return
+    iifname "wg*" counter name vpn_in return
+    ip saddr @near4 counter name home_in return
+    ip6 saddr @near6 counter name home_in return
+    counter name internet_in
+  }
+  chain sent {
+    type filter hook postrouting priority 350; policy accept;
+    oifname "lo" return
+    oifname "br-*" return
+    oifname "docker*" return
+    oifname "veth*" return
+    oifname "tailscale*" counter name vpn_out return
+    oifname "wg*" counter name vpn_out return
+    ip daddr @near4 counter name home_out return
+    ip6 daddr @near6 counter name home_out return
+    counter name internet_out
+  }
+  chain containers {
+    type filter hook forward priority -10; policy accept;
+    iifname != { "lo" } iifname != "br-*" iifname != "docker*" iifname != "veth*" update @c_in { ip daddr }
+    oifname != "br-*" oifname != "docker*" oifname != "veth*" update @c_out { ip saddr }
+  }
+}

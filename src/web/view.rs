@@ -785,6 +785,7 @@ fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         .collect();
     Ok(json!({
         "volume": volume(env, store)?,
+        "line": super::count::months(store),
         "start": start, "bin": BIN, "bins": bins, "flows": flows, "hour": recent, "halves": hours,
         "days": days, "tail": tail, "programs": programs, "before": looked["before"], "slowest": looked["slowest"], "errors": looked["errors"], "guests": guests, "addresses": looked["addresses"],
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,

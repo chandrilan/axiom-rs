@@ -507,6 +507,12 @@ document.getElementById('volwrap').addEventListener('click', e => {
   if (b.dataset.vol !== undefined) volDays = +b.dataset.vol; else volSide = b.dataset.side;
   volumes();
 });
+// V-678: the minutes of each month by how busy the line was.
+const lineUse = () => {
+  const months = Object.entries(D.traffic.line).sort((a, b) => b[0].localeCompare(a[0]));
+  $('linewrap').hidden = !months.length;
+  put('linelist', months.slice(0, 24).map(([month, ways]) => ways.map((m, i) => { const all = m[0] + m[1] + m[2]; return all > 0 && h('tr', {}, h('td', {}, new Date(month + '-01T00:00:00Z').toLocaleDateString(loc === 'de-DE' ? loc : 'en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })), h('td', {}, tr(i ? 'Sent out' : 'Received')), m.map(n => h('td', {}, fix(n / all * 100, 1) + ' %'))) })));
+};
 const traffic = () => {
   const T = D.traffic; if (!T) { $('th').textContent = tr('No access logs are set up'); return }
   const seenBy = T.flows.filter(f => (!hide || f[0] !== 'server') && AX.shows(f[2])), a = flows().filter(fits), all = sum(seenBy, f => f[3]), own = sum(seenBy.filter(f => PEOPLE.includes(f[0])), f => f[3]);
@@ -524,6 +530,7 @@ const traffic = () => {
   const ids = [...new Set(seenBy.map(f => f[2]))].map(id => [id, sum(seenBy.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
   put('svcs', ids.map(([id, n]) => { const f = seenBy.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${fix(bad / n * 100, 1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
   volumes();
+  lineUse();
   put('guests', T.guests.length ? T.guests.slice(0, 6).map(g => h('li', {}, h('span', {}, h('b', {}, g[0]), h('small', {}, tr`${num(g[1])} requests from ${stamp(g[2])} to ${stamp(g[3])}, ${num(g[5])} answered. Tried ${g[6].map(x => x.split(' ')[1]).join(', ')}.`)), h('button', { 'data-ip': g[0], 'data-k': 'i:' + g[0] }, 'Show'))) : h('li', {}, 'Nobody in the last 24 hours.'));
 };
 
