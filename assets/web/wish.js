@@ -32,7 +32,7 @@ document.addEventListener('click', e => {
   b.disabled = true;
 });
 // The buttons of actions, on any page. The service wants a fresh unlock.
-const SURE = { stop: 'Stop {0}? Whatever needs it stops working.', restart: 'Restart {0}? It is away for a moment.', job: 'Run {0} now?', backup: 'Back up now? The services stand still meanwhile.', reboot: 'Restart the server now?', unban: 'Unblock {0} at CrowdSec? It can try again at once.', unblock: 'Unblock {0} at the login service? It can try again at once.' };
+const SURE = { stop: 'Stop {0}? Whatever needs it stops working.', restart: 'Restart {0}? It is away for a moment.', job: 'Run {0} now?', backup: 'Back up now? The services stand still meanwhile.', reboot: 'Restart the server now?', unban: 'Unblock {0} at CrowdSec? It can try again at once.', unblock: 'Unblock {0} at the login service? It can try again at once.', ncreset: 'Forget the failed tries of {0} in Nextcloud? It can try again at once.' };
 const act = async (what, key, button) => {
   const label = button.textContent; button.disabled = true;
   let said = 'No answer. The second lock has to be open.';

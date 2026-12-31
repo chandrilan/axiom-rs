@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-698.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-699.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -21,9 +21,8 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-681 | New | Web / Security | A CrowdSec view: running bans and alerts with address, country, reason, time and end; one address opens with its history and the requests behind it; a few figures (per day, reasons, countries). The community list only as a count. Place: country per line first (already known), on the existing world map second; region or city only with a further, much larger list kept on the server, never by asking a service. Done: the CrowdSec list with details and statistics. Left: attempts and reset of Nextcloud per address; needs the real output of `occ security:bruteforce:attempts`. | Operator 2026-12-31: see at a glance what is going on. Operator 2026-12-31: list, detail per address, statistics, lifting blocks of CrowdSec and Authelia. Before building, show the operator which details each source gives. Seen on the server 2026-12-31: `cscli alerts inspect -d` gives address, range, country, provider, reason, times, and per event path, status, user agent, host name and log file; one address often has several alerts, so one row per address. Authelia lists id, user or address, expiry, source and reason. Also here (was V-686): Nextcloud is the only other service with lasting blocks; its attempts are asked and reset per address (`occ security:bruteforce:attempts` / `reset`), so they belong into the detail of an address. | in progress |
-| V-696 | New | Monitor | Warn from the trend before memory or swap runs out. | Carried over from the removed web concept (V-692); today only fixed limits, the trend warns for disks. | open |
 | V-697 | New | Notify / Web | A weekly report as a message, with what the page of the last seven days shows. | Carried over from the removed web concept (V-692). The nightly and monthly reports may be enough. | open |
+| V-698 | Change | Web | Fold together what 0.53.0 added: the chart "Containers and the outside" becomes a fourth choice ("Outside only") in "Network of the containers"; on "Traffic" the three folded tables (by service, per day and month, how busy the line was) become one fold "Volume" with a choice of the view. | Operator 2026-12-31 asked whether the pages are overloaded by now. Nothing new is shown on top, but two charts and three folds say related things. | open |
 
 ## Rejected
 

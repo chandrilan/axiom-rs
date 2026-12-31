@@ -26,7 +26,7 @@ const MOST_BYTES: u64 = 1024;
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Wish {
     /// `pause`, `release`, `accept`, `mute`, `unmute`, `dismiss`, `start`, `stop`,
-    /// `restart`, `job`, `backup`, `reboot`, `unban` or `unblock`.
+    /// `restart`, `job`, `backup`, `reboot`, `unban`, `unblock` or `ncreset`.
     pub what: String,
     #[serde(default)]
     pub minutes: u64,
@@ -110,7 +110,7 @@ impl Wish {
                 name(&self.key) && !["aio", "services", "all"].contains(&self.key.as_str())
             }
             "job" => name(&self.key),
-            "unban" => self.key.parse::<std::net::IpAddr>().is_ok(),
+            "unban" | "ncreset" => self.key.parse::<std::net::IpAddr>().is_ok(),
             "unblock" => block(&self.key).is_some(),
             "startpage" => PAGES.contains(&self.key.as_str()),
             "reboot" => self.key.is_empty() || self.key == "off" || time(&self.key).is_some(),
@@ -223,6 +223,7 @@ fn perform(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
             .map_err(|e| said(&e)),
         "unban" => unban(env, &wish.key),
         "unblock" => unblock(env, &wish.key),
+        "ncreset" => ncreset(env, &wish.key),
         _ => start(env, wish),
     }
 }
@@ -251,6 +252,14 @@ fn unban(env: &Env<'_>, ip: &str) -> Result<String, String> {
     answer(env, "cscli", &["decisions", "delete", "--ip", ip])?;
     look_again(env);
     Ok(format!("{ip} is no longer blocked by CrowdSec."))
+}
+
+/// Forgets the failed tries Nextcloud counts for an address (V-681).
+fn ncreset(env: &Env<'_>, ip: &str) -> Result<String, String> {
+    let args = crate::web::safety::occ("security:bruteforce:reset", ip);
+    answer(env, "docker", &args)?;
+    look_again(env);
+    Ok(format!("Nextcloud no longer slows {ip} down."))
 }
 
 /// Lifts one block of the login service.
@@ -485,6 +494,8 @@ mod tests {
         };
         assert!(wish("unban", "203.0.113.9").valid());
         assert!(wish("unban", "2001:db8::1").valid());
+        assert!(wish("ncreset", "203.0.113.9").valid());
+        assert!(!wish("ncreset", "--all").valid());
         assert!(wish("unblock", "user:3").valid());
         assert!(wish("unblock", "ip:12").valid());
         for (what, key) in [

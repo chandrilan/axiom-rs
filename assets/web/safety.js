@@ -81,6 +81,12 @@ document.addEventListener('click', e => { const b = e.target.closest?.('[data-cs
 // Lifts a block; wish.js asks back and sends it.
 const lift = (what, key, name) => AX.ui.data().gate && h('button', { 'data-act': what, 'data-key': key, 'data-name': name, 'data-k': what + ':' + key }, tr('Unblock'));
 
+// ---- Nextcloud's count of failed tries (V-681): [address, tries, country]
+const cloud = S => {
+  const L = S.nextcloud; $('ncw').hidden = !L?.length; if (!L?.length) return;
+  put('nclist', L.map(([ip, n, c]) => h('li', {}, h('span', {}, h('b', {}, raw(ip)), h('small', {}, from(c))), h('small', {}, tr`${num(n)} tries`), lift('ncreset', ip, ip))));
+};
+
 // ---- blocks of the login service (V-684): [kind, id, who, expires, source, reason, country]
 const blocks = S => {
   const L = S.blocked; $('auw').hidden = !L; if (!L) return;
@@ -107,5 +113,5 @@ const service = S => {
   put('lslist', L.rows.length ? L.rows.map(([at, right, user, how, ip, c]) => h('li', {}, h('span', {}, h('b', {}, raw(user)), h('small', {}, raw(place(ip, c)))), h('span', { class: right ? '' : 'new' }, tr(right ? 'right' : 'wrong') + ' ' + tr(HOW[how] || how), h('small', {}, at ? stamp(at) : '')))) : h('li', {}, 'No try yet.'));
 };
 
-AX.on('security', D => { const S = D.safety; ports(S); crowd(S); noticed(S); blocks(S); ssh(S); service(S); browsers(); ask() });
+AX.on('security', D => { const S = D.safety; ports(S); crowd(S); noticed(S); blocks(S); cloud(S); ssh(S); service(S); browsers(); ask() });
 }

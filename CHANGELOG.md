@@ -2,6 +2,16 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.54.0 (2026-12-31)
+
+### Before the update
+
+- Nothing to do.
+
+### New
+
+- **Cockpit:** "Security" shows the addresses Nextcloud slows down and can forget their failed tries (V-681).
+
 ## 0.53.0 (2026-12-31)
 
 ### Before the update

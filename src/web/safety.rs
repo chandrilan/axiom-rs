@@ -442,6 +442,82 @@ fn read_alerts(env: &Env<'_>, store: &Store) -> Result<()> {
     store.put("alerts", &json!(list).to_string())
 }
 
+/// Nextcloud of the All-in-One, the only other service with lasting blocks.
+pub const NEXTCLOUD: &str = "nextcloud-aio-nextcloud";
+/// So many addresses are asked about, each costs a second or so.
+const ASKED: usize = 10;
+
+/// `occ` of Nextcloud on one address.
+#[must_use]
+pub fn occ<'a>(what: &'a str, ip: &'a str) -> [&'a str; 9] {
+    [
+        "exec",
+        "--user",
+        "www-data",
+        NEXTCLOUD,
+        "php",
+        "occ",
+        what,
+        ip,
+        "--output=json",
+    ]
+}
+
+/// Which addresses Nextcloud slows down (V-681), as `[ip, attempts]`. It has
+/// no list, so it is asked about those that are blocked now or were refused
+/// by it in the last day.
+fn read_nextcloud(env: &Env<'_>, store: &Store) -> Result<()> {
+    let mut addresses: Vec<String> = store
+        .get("bans")
+        .and_then(|t| serde_json::from_str::<Option<Vec<Vec<Value>>>>(&t).ok())
+        .flatten()
+        .into_iter()
+        .flatten()
+        .filter_map(|row| row.first()?.as_str().map(str::to_owned))
+        .collect();
+    let refused = rows(
+        store,
+        "SELECT ip FROM req WHERE t >= ?1 AND stack LIKE '%nextcloud%' AND status IN (401, 429)
+         AND src != 'server' GROUP BY ip ORDER BY COUNT(*) DESC LIMIT 10",
+        &[&(env.now - DAY)],
+        1,
+    )?;
+    addresses.extend(
+        refused
+            .iter()
+            .filter_map(|row| row[0].as_str().map(str::to_owned)),
+    );
+    let mut asked = std::collections::BTreeSet::new();
+    addresses.retain(|ip| ip.parse::<std::net::IpAddr>().is_ok() && asked.insert(ip.clone()));
+    let mut found = Vec::new();
+    for ip in addresses.iter().take(ASKED) {
+        let command = Command::new(
+            "docker",
+            &occ("security:bruteforce:attempts", ip),
+            Duration::from_secs(30),
+        );
+        let Some(attempts) = env
+            .runner
+            .run(&command)
+            .ok()
+            .filter(crate::exec::Output::success)
+            .and_then(|out| attempts(&out.stdout))
+        else {
+            // No Nextcloud, or it does not answer.
+            break;
+        };
+        if attempts > 0 {
+            found.push(json!([ip, attempts]));
+        }
+    }
+    store.put("nextcloud", &json!(found).to_string())
+}
+
+/// The count in `{"bypass-listed":false,"attempts":0,"delay":0}`.
+fn attempts(text: &str) -> Option<i64> {
+    serde_json::from_str::<Value>(text.trim()).ok()?["attempts"].as_i64()
+}
+
 fn read_bans(env: &Env<'_>, store: &Store) -> Result<()> {
     let command = Command::new(
         "cscli",
@@ -608,6 +684,7 @@ pub fn record(env: &Env<'_>, store: &Store, places: &Places) -> Result<()> {
     read_bans(env, store)?;
     read_alerts(env, store)?;
     read_blocked(env, store)?;
+    read_nextcloud(env, store)?;
     shorten(env, store, places)
 }
 
@@ -669,6 +746,10 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
         .get("alerts")
         .and_then(|t| serde_json::from_str::<Option<Vec<Value>>>(&t).ok())
         .flatten();
+    let nextcloud = store
+        .get("nextcloud")
+        .and_then(|t| serde_json::from_str::<Vec<Vec<Value>>>(&t).ok())
+        .map(|list| named(list, 0));
     let mut log: Vec<Value> = Vec::new();
     for kind in ["cmd", "web"] {
         let found = env.history.and_then(|h| {
@@ -690,7 +771,7 @@ pub fn read(env: &Env<'_>, store: &Store, country: &dyn Fn(&str) -> String) -> R
     let ports = crate::offsite::OpenPorts::read(env.paths)
         .map(|p| json!({"at": p.at, "checked": p.checked, "v4": p.v4, "v6": p.v6}));
     Ok(json!({
-        "bans": bans, "noticed": noticed, "blocked": blocked, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
+        "bans": bans, "noticed": noticed, "nextcloud": nextcloud, "blocked": blocked, "banned": banned, "logins": named(logins, 1), "refused": named(refused, 0),
         "days": days, "ports": ports, "wanted": env.settings.ports, "log": log,
         "service": super::logins::read(env, country),
     }))
@@ -742,6 +823,16 @@ mod tests {
         assert_eq!(row[11], json!(["vpn.example.org"]));
         assert_eq!(noticed("null", NOW), Some(Vec::new()));
         assert_eq!(noticed("no json", NOW), None);
+    }
+
+    /// Recorded from Nextcloud 2026-12-31.
+    #[test]
+    fn the_attempts_of_nextcloud_are_read() {
+        assert_eq!(
+            attempts("{\"bypass-listed\":false,\"attempts\":0,\"delay\":0}\n"),
+            Some(0)
+        );
+        assert_eq!(attempts("Could not open input file: occ"), None);
     }
 
     #[test]
