@@ -324,14 +324,16 @@ pub(in crate::cli) fn nightly_sample(
     }
 }
 
-/// How long the night waits for a maintenance run: until `NIGHTLY_LATEST_START`
+/// How long the night waits for a maintenance run: until `NIGHTLY_LATEST_RESTART`
 /// (default 05:00); after that time it does not start (V-133).
 fn latest_start_wait(config: &crate::config::Config, clock: &Clock) -> std::time::Duration {
     let text = config
-        .text("NIGHTLY_LATEST_START")
+        .text("NIGHTLY_LATEST_RESTART")
         .filter(|v| !v.is_empty())
-        .unwrap_or("05:00");
-    wait_until(clock.now, &clock.zone, text)
+        .unwrap_or("06:00");
+    // V-740: the backup starts however late; a night that starts late still
+    // waits two hours.
+    wait_until(clock.now, &clock.zone, text).max(std::time::Duration::from_hours(2))
 }
 
 /// Seconds from `now` until today's `text` (`HH:MM`); zero once it has

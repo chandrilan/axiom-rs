@@ -87,9 +87,10 @@ pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, new_slot: bool, no
             .unwrap_or_default();
         let valid =
             !stamp.is_empty() && stamp.len() <= 12 && stamp.bytes().all(|b| b.is_ascii_digit());
-        // A regular slot starts a fresh deferral window; retries keep the
-        // first timestamp.
-        if !new_slot && valid {
+        // V-738: the first time stays until the job has run, so that a wait
+        // that does not end is seen.
+        let _ = new_slot;
+        if valid {
             return false;
         }
     }
@@ -162,11 +163,11 @@ mod tests {
             fs::read_to_string(note(paths, "previews")).unwrap(),
             "100\n"
         );
-        // a new regular slot starts a new window
-        assert!(mark(paths, "previews", Some("previews"), true, 400));
+        // a new slot does not start the waiting over (V-738)
+        assert!(!mark(paths, "previews", Some("previews"), true, 400));
         assert_eq!(
             fs::read_to_string(note(paths, "previews")).unwrap(),
-            "400\n"
+            "100\n"
         );
         clear(paths, "previews");
         assert_eq!(fs::read_to_string(note(paths, "previews")).unwrap(), "");

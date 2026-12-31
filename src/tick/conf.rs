@@ -33,6 +33,30 @@ const SERVICE: &[Role] = &[Role::Service];
 const STORAGE: &[Role] = &[Role::Storage];
 const BOTH: &[Role] = &[Role::Service, Role::Storage];
 
+/// How a job stands to maintenance (V-738): the one declaration of each job,
+/// for the built-in ones here, for own scripts in their header.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Beside {
+    /// Runs while maintenance runs.
+    Runs,
+    /// Waits for it; the tick starts it again.
+    Waits,
+    /// Waits, and keeps maintenance out while it runs.
+    Excludes,
+    /// Is maintenance, or decides for itself; the docs say how.
+    Own,
+}
+
+/// How a job of AXIOM stands to maintenance.
+#[must_use]
+pub fn beside(name: &str) -> Beside {
+    match name {
+        "web" | "web-space" | "storage-scrub" | "storage-balance" | "storage-pull" => Beside::Runs,
+        "storage-defrag" | "storage-tidy" | "storage-apt" => Beside::Waits,
+        _ => Beside::Own,
+    }
+}
+
 /// The job of the web cockpit.
 pub const WEB: &str = "web";
 /// The job that takes up a returned Btrfs device (V-379).
@@ -155,6 +179,8 @@ pub struct Job {
     /// this machine runs it.
     pub default_expr: String,
     pub default_catchup: String,
+    /// How it stands to maintenance (V-738).
+    pub beside: Beside,
     /// The file of an own script; `None` for a job of AXIOM.
     pub script: Option<PathBuf>,
     /// True if a role of this machine runs the job by default.
@@ -175,6 +201,7 @@ impl Job {
         relevant: bool,
     ) -> Self {
         Self {
+            beside: beside(&name),
             name,
             command,
             relevant,
@@ -209,6 +236,11 @@ impl Job {
     fn own(definition: &Definition) -> Self {
         Self {
             script: Some(definition.file.clone()),
+            beside: match (definition.exclusive, definition.when_idle) {
+                (true, _) => Beside::Excludes,
+                (false, true) => Beside::Waits,
+                (false, false) => Beside::Runs,
+            },
             ..Self::new(
                 definition.name.clone(),
                 ["script", &definition.name].map(str::to_owned).to_vec(),

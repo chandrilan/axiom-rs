@@ -158,6 +158,7 @@ pub const SCHEMA: &[Setting] = &[
     service_opt("OFFSITE_MAX_AGE_SECONDS", Type::Integer),
     service_opt("OFFSITE_PULL_OVERDUE_SECONDS", Type::Integer),
     service_opt("NIGHTLY_RUNTIME_WARN_FACTOR", Type::Integer),
+    // Without effect since V-738; still accepted, so that no file turns invalid.
     service_opt("NIGHTLY_LATEST_START", Type::String),
     service_opt("NIGHTLY_LATEST_RESTART", Type::String),
     service_opt("NIGHTLY_SKIP", Type::String),

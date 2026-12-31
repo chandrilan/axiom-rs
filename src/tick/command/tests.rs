@@ -135,10 +135,20 @@ fn the_overview_lists_all_jobs_with_their_next_run() {
         lines[7],
         "storage-balance every 10m at :04               in 4 min                   none"
     );
+    // V-738: each job's rule, then the tick.
+    assert_eq!(lines[8], "");
+    assert_eq!(
+        &lines[9..12],
+        [
+            "beside maintenance: storage-scrub, storage-balance",
+            "wait for maintenance: storage-defrag, storage-tidy",
+            "own rule (docs): nightly, recovery-check, borg-check",
+        ]
+    );
     assert!(
-        lines[8].starts_with("tick: no run recorded since the boot"),
+        lines[12].starts_with("tick: no run recorded since the boot"),
         "{}",
-        lines[8]
+        lines[12]
     );
 }
 

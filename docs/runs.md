@@ -34,6 +34,7 @@ flowchart TD
 ```
 
 - What waits for maintenance or is cut off by a restart is noted on disk and started again: own scripts (`when-idle`, `exclusive` wait), `storage defrag`, `storage tidy`, the scrub, the backup check, a storage node's apt job.
+- **One rule per job** (`axiom schedule` lists it): runs beside maintenance, waits for it, keeps it out, or has its own (nightly run, recovery, backup check, rejoin). A job that waits for more than a day is reported. The reboot waits for maintenance only: a job it cuts off is started again, a scrub goes on.
 - A missed slot is made up within the job's catch-up window (nightly: 2 hours). A start that failed is tried again within it.
 - If the state file cannot be written, the tick holds the state in `/run` and writes it later, so that no slot runs twice. A reboot forgets what is held.
 - `schedule JOB once TIME` moves only the next run; `schedule pause` stops a job until `resume`.

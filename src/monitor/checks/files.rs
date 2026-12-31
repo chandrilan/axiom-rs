@@ -282,8 +282,38 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
         out.push(apps_deferred(ctx));
     }
     out.extend(archives_saved(ctx));
+    out.extend(long_waits(ctx));
     out.push(restore_mount(ctx));
     out
+}
+
+/// V-738: a job that was put off and has not run for a day.
+fn long_waits(ctx: &Ctx) -> Vec<CheckResult> {
+    const TOO_LONG: i64 = 24 * 3600;
+    let schedule = crate::tick::conf::Config::load(&ctx.paths);
+    schedule
+        .jobs
+        .iter()
+        .filter(|job| {
+            let note = ctx.paths.state_dir().join(format!("defer-{}", job.name));
+            note.exists()
+        })
+        .map(|job| {
+            let key = format!("wait:{}", job.name);
+            let since = crate::defer::pending(&ctx.paths, &job.name).filter(|at| *at > 0);
+            if since.is_some_and(|at| ctx.now - at > TOO_LONG) {
+                CheckResult::fail(
+                    &key,
+                    &format!(
+                        "job {} has been waiting for more than a day to run; 'axiom watch' shows what holds the maintenance",
+                        job.name
+                    ),
+                )
+            } else {
+                CheckResult::ok(&key)
+            }
+        })
+        .collect()
 }
 
 /// V-116: a job the tick started ended with an error the last time. A later
