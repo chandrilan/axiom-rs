@@ -53,6 +53,8 @@ pub struct Request {
     /// `None` if the time says nothing (long polls, web sockets).
     pub ms: Option<u32>,
     pub bytes: u64,
+    /// What came in with the request; only summed up (V-672), 0 when read back.
+    pub up: u64,
 }
 
 pub struct Store {
@@ -63,6 +65,16 @@ pub struct Store {
 #[must_use]
 pub fn failed(error: rusqlite::Error) -> Error {
     Error::failure(format!("web database: {error}"))
+}
+
+/// Whether a request came from the internet or from home; the server asking
+/// itself moves nothing (V-672).
+fn side(source: &str) -> Option<&'static str> {
+    match source {
+        "server" => None,
+        "home" | "device" => Some("home"),
+        _ => Some("internet"),
+    }
 }
 
 fn class(ms: u32) -> usize {
@@ -157,8 +169,24 @@ fn fill(step: &Connection, requests: &[Request], file: &str, inode: u64, at: u64
     let mut tried = step
         .prepare_cached("INSERT INTO tries VALUES (?1,?2,?3,1) ON CONFLICT DO UPDATE SET n = n + 1")
         .map_err(failed)?;
+    // V-672: per hour, service and side what came in and went out.
+    let mut volume = step
+        .prepare_cached(
+            "INSERT INTO volume VALUES (?1,?2,?3,?4,?5) ON CONFLICT DO UPDATE SET
+                 received = received + excluded.received, sent = sent + excluded.sent",
+        )
+        .map_err(failed)?;
     for r in requests {
         let hour = r.time - r.time.rem_euclid(3600);
+        if let Some(side) = side(&r.source) {
+            let (up, down) = (
+                i64::try_from(r.up).unwrap_or(i64::MAX),
+                i64::try_from(r.bytes).unwrap_or(i64::MAX),
+            );
+            volume
+                .execute(params![hour, r.stack, side, up, down])
+                .map_err(failed)?;
+        }
         if r.source != "server" {
             let scanner = r.source == "scanner";
             hit.execute(params![hour, r.ip, r.stack, r.verdict == "failed", scanner])
@@ -284,6 +312,10 @@ impl Store {
                  PRIMARY KEY (boot, c)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS pos (
                  file TEXT PRIMARY KEY, inode INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS volume (
+                 t INTEGER NOT NULL, stack TEXT NOT NULL, side TEXT NOT NULL,
+                 received INTEGER NOT NULL, sent INTEGER NOT NULL,
+                 PRIMARY KEY (t, stack, side)) WITHOUT ROWID;
              CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL) WITHOUT ROWID;",
         )
         .map_err(failed)?;

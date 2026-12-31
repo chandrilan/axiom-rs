@@ -39,6 +39,9 @@ struct Line {
     ts: f64,
     duration: f64,
     size: u64,
+    /// The bytes of the request that were read (V-672).
+    #[serde(default)]
+    bytes_read: u64,
     status: u16,
     request: Head,
     #[serde(default)]
@@ -345,6 +348,7 @@ pub fn parse_live(text: &[u8], stack: &str, rules: &Rules<'_>) -> Option<(Reques
         status: line.status,
         ms: if waits { None } else { millis(line.duration) },
         bytes: line.size,
+        up: line.bytes_read,
     };
     Some((request, seen))
 }

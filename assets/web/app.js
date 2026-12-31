@@ -491,6 +491,22 @@ const tail = () => {
   const rows = [...(AX.fresh || []).filter(later), ...T.tail].filter(r => (!hide || r[1] !== 'server') && AX.shows(r[5]) && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
   put('tail', rows.length ? rows.map(r => tech ? h('li', { class: 'exact', css: { '--s': VER[r[4]][1] } }, h('time', {}, new Date(r[0] * 1000).toLocaleTimeString('de-DE')), h('i'), h('span', {}, `${r[7]} ${r[6]}`, h('small', {}, [r[5], r[2] || r[3], r[1], r[9]].filter(Boolean).join(' · '))), h('small', {}, r[8] === null ? '–' : r[8] + ' ms')) : h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
 };
+// V-672: what the proxy took in and gave out, by service.
+let volDays = 0, volSide = '';
+const volumes = () => {
+  const rows = D.traffic.volume.filter(v => (!volSide || v[1] === volSide) && AX.shows(v[0])), by = new Map();
+  for (const v of rows) { const s = by.get(v[0]) || [0, 0]; s[0] += v[2 + volDays * 2]; s[1] += v[3 + volDays * 2]; by.set(v[0], s) }
+  const since = Math.min(...D.traffic.volume.map(v => v[8]));
+  put('volcap', D.traffic.volume.length ? tr`From the access logs, counted since ${date(since)}: the bodies of requests and answers, without protocol overhead. What passes by the proxy is not in it.` : tr('Nothing counted yet.'));
+  put('volspan', [tr('24 hours'), tr('7 days'), tr('30 days')].map((x, i) => h('button', { 'data-vol': i, 'data-k': 'vd:' + i, 'aria-pressed': String(volDays === i) }, x)));
+  put('volside', [['', 'All'], ['internet', 'Internet'], ['home', 'At home']].map(([k, x]) => h('button', { 'data-side': k, 'data-k': 'vs:' + k, 'aria-pressed': String(volSide === k) }, x)));
+  put('vols', [...by].sort((a, b) => b[1][0] + b[1][1] - a[1][0] - a[1][1]).map(([id, [got, sent]]) => h('tr', {}, h('td', {}, nice(id)), h('td', {}, size(got)), h('td', {}, size(sent)))));
+};
+document.getElementById('volwrap').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.vol !== undefined) volDays = +b.dataset.vol; else volSide = b.dataset.side;
+  volumes();
+});
 const traffic = () => {
   const T = D.traffic; if (!T) { $('th').textContent = tr('No access logs are set up'); return }
   const seenBy = T.flows.filter(f => (!hide || f[0] !== 'server') && AX.shows(f[2])), a = flows().filter(fits), all = sum(seenBy, f => f[3]), own = sum(seenBy.filter(f => PEOPLE.includes(f[0])), f => f[3]);
@@ -507,6 +523,7 @@ const traffic = () => {
   put('slowest', slows.length ? slows.slice(0, 12).map(e => h('li', {}, h('span', {}, h('b', {}, `${nice(e[0])}: ${e[1]}`), h('small', {}, tr`${num(e[3])} requests, slowest ${num(e[5])} ms`)), h('b', {}, num(e[4]) + ' ms'))) : h('li', {}, 'Nothing was asked for three times.'));
   const ids = [...new Set(seenBy.map(f => f[2]))].map(id => [id, sum(seenBy.filter(f => f[2] === id), f => f[3])]).sort((x, y) => y[1] - x[1]);
   put('svcs', ids.map(([id, n]) => { const f = seenBy.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${fix(bad / n * 100, 1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
+  volumes();
   put('guests', T.guests.length ? T.guests.slice(0, 6).map(g => h('li', {}, h('span', {}, h('b', {}, g[0]), h('small', {}, tr`${num(g[1])} requests from ${stamp(g[2])} to ${stamp(g[3])}, ${num(g[5])} answered. Tried ${g[6].map(x => x.split(' ')[1]).join(', ')}.`)), h('button', { 'data-ip': g[0], 'data-k': 'i:' + g[0] }, 'Show'))) : h('li', {}, 'Nobody in the last 24 hours.'));
 };
 

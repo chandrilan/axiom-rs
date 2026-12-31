@@ -426,6 +426,7 @@ fn rows_of_requests(store: &Store, day: i64) -> Result<Vec<Request>> {
                 status: row.get(8)?,
                 ms: row.get(9)?,
                 bytes: u64::try_from(row.get::<_, i64>(10)?).unwrap_or(0),
+                up: 0,
             })
         })
         .map_err(failed)?
@@ -636,6 +637,7 @@ mod tests {
             status: 200,
             ms: (n % 5 != 0).then(|| u32::try_from(n * 31 % 900).unwrap()),
             bytes: u64::try_from(n * 7919 % 90_000).unwrap(),
+            up: 0,
         }
     }
 

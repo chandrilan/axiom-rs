@@ -676,6 +676,21 @@ fn pulse(env: &Env<'_>, store: &Store) -> Result<Value> {
     Ok(json!({"from": from, "requests": requests, "lines": lines}))
 }
 
+/// V-672: per service and side what came in and went out, over a day, a week
+/// and thirty days, and since when it is counted.
+fn volume(env: &Env<'_>, store: &Store) -> Result<Vec<Vec<Value>>> {
+    rows(
+        store,
+        "SELECT stack, side,
+                SUM(CASE WHEN t >= ?1 THEN received ELSE 0 END), SUM(CASE WHEN t >= ?1 THEN sent ELSE 0 END),
+                SUM(CASE WHEN t >= ?2 THEN received ELSE 0 END), SUM(CASE WHEN t >= ?2 THEN sent ELSE 0 END),
+                SUM(received), SUM(sent), MIN(t)
+         FROM volume WHERE t >= ?3 GROUP BY 1, 2",
+        &[&(env.now - DAY), &(env.now - 7 * DAY), &(env.now - 30 * DAY)],
+        9,
+    )
+}
+
 fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
     let log = seen.log;
     if env.settings.caddy_logs.is_empty() {
@@ -769,6 +784,7 @@ fn traffic(env: &Env<'_>, store: &Store, seen: &Seen<'_>) -> Result<Value> {
         })
         .collect();
     Ok(json!({
+        "volume": volume(env, store)?,
         "start": start, "bin": BIN, "bins": bins, "flows": flows, "hour": recent, "halves": hours,
         "days": days, "tail": tail, "programs": programs, "before": looked["before"], "slowest": looked["slowest"], "errors": looked["errors"], "guests": guests, "addresses": looked["addresses"],
         "times": times(store, "stack", start)?, "slow": times(store, "t", start)?,

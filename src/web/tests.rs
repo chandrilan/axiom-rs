@@ -994,6 +994,7 @@ fn the_sums_per_hour_follow_the_requests() {
         status: 200,
         ms: None,
         bytes: 1,
+        up: 0,
     };
     let list = [
         request(NOW, "scanner", "failed"),
@@ -1017,4 +1018,47 @@ fn the_sums_per_hour_follow_the_requests() {
         .unwrap();
     drop(store);
     assert_eq!(sums(&Store::open(&file).unwrap()), added);
+}
+
+/// V-672: what came in and went out is summed by service and side; the server
+/// asking itself is left out.
+#[test]
+fn volume_is_summed_by_service_and_side() {
+    let b = Bench::new();
+    let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+    let request = |source: &str, up: u64, bytes: u64| super::store::Request {
+        time: NOW,
+        stack: "blog".to_owned(),
+        source: source.to_owned(),
+        who: String::new(),
+        ip: FAR.to_owned(),
+        program: String::new(),
+        verdict: "ok".to_owned(),
+        line: "PUT /x".to_owned(),
+        status: 200,
+        ms: None,
+        bytes,
+        up,
+    };
+    let list = [
+        request("browser", 10, 100),
+        request("app", 1, 2),
+        request("device", 5, 7),
+        request("server", 1000, 1000),
+    ];
+    store.add(&list, "f", 1, 1).unwrap();
+    let sums = super::view::rows(
+        &store,
+        "SELECT side, received, sent FROM volume ORDER BY side",
+        &[],
+        3,
+    )
+    .unwrap();
+    assert_eq!(
+        sums,
+        [
+            [json!("home"), json!(5), json!(7)],
+            [json!("internet"), json!(11), json!(102)],
+        ]
+    );
 }

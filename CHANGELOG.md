@@ -13,6 +13,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Cockpit:** "Security" lists whom Authelia blocks (users and addresses), and both its blocks and those of CrowdSec can be lifted there, after asking back (V-682, V-684).
 - **Cockpit:** the speed of the internet line, down and up, as a limit in "Network to the outside" (V-676).
 - **Cockpit:** countries on "Security" carry their flag.
+- **Cockpit:** "Traffic" shows, folded away, what each service received and sent over 24 hours, 7 and 30 days, all, from the internet or at home; counted from this version on (V-672).
 
 ### Changed
 
