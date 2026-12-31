@@ -8,7 +8,7 @@
 pub mod backups;
 pub mod caddy;
 pub mod city;
-mod count;
+pub mod count;
 pub mod country;
 pub mod databases;
 pub mod door;
@@ -383,7 +383,12 @@ fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
     }
     let command = Command::new(
         "systemctl",
-        &["try-restart", "axiom-feed.service", "axiom-gate.service"],
+        &[
+            "try-restart",
+            "axiom-feed.service",
+            "axiom-gate.service",
+            "axiom-count.service",
+        ],
         Duration::from_secs(30),
     );
     let _ = env.runner.run(&command);

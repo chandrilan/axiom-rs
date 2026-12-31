@@ -492,6 +492,15 @@ impl Feed {
         let dir = dir(env.paths);
         // A full or read-only disk must not stop the live stream.
         let pace = super::pace(env.paths, env.now);
+        // V-728: the counting service reads as often.
+        let told = dir.join("pace");
+        if fs::read_to_string(&told)
+            .ok()
+            .and_then(|t| t.trim().parse().ok())
+            != Some(pace)
+        {
+            publish(&told, &pace.to_string())?;
+        }
         let mut kept = self
             .seconds
             .tick(env.paths, env.now, pace, &self.sources.containers);

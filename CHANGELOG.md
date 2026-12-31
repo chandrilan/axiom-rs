@@ -4,8 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### New
+- **Web:** internet and home network are measured every few seconds like the other live curves, by a new small service, `axiom-count`, that may only administer the network. (V-728)
+
 ### Changed
-- **Web:** "Network: internet" and "Network: home network" replace "Network to the outside" and "Internet and home network"; "Internet, added up" counts the internet only, the VPN is a line of its own in no sum. Both have one value a minute, also in the shortest ranges. (V-722)
+- **Web:** "Network: internet" and "Network: home network" replace "Network to the outside" and "Internet and home network"; "Internet, added up" counts the internet only, the VPN is a line of its own in no sum. (V-722)
 - **Web:** one card per disk, "… read and written", replaces "Disks: read and written". (V-723)
 - **Web:** "Network of the containers" shows only under "Per container" and "Per project". (V-727)
 - **Web:** "By day and month" shows internet and home network apart; earlier days have the sum. (V-729)

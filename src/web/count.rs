@@ -5,10 +5,15 @@
 use super::Env;
 use super::store::Store;
 use crate::error::Result;
-use crate::exec::{Command, Output};
+use crate::exec::{Command, Output, Runner};
+use crate::fsutil;
+use crate::paths::Paths;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
 use std::net::Ipv6Addr;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const TABLE: &str = include_str!("count.nft");
@@ -101,6 +106,63 @@ fn load(env: &Env<'_>, rules: String) {
     let mut command = Command::new("nft", &["-f", "-"], LIMIT);
     command.stdin = Some(rules.into_bytes());
     ask(env, &command);
+}
+
+/// Where the counting service leaves what it read, for the live feed: the
+/// time in milliseconds and the counters.
+#[must_use]
+pub fn file(paths: &Paths) -> PathBuf {
+    paths.run_dir().join("count/counters")
+}
+
+/// Reads the table once and leaves it for the live feed.
+fn leave(runner: &dyn Runner, to: &Path, at: i128) -> Result<()> {
+    let list = Command::new(
+        "nft",
+        &["-j", "list", "table", "inet", "axiom_count"],
+        LIMIT,
+    );
+    let found = runner
+        .run(&list)
+        .ok()
+        .filter(Output::success)
+        .map(|out| parse(&out.stdout));
+    if let Some(found) = found.filter(|found| !found.is_empty()) {
+        fsutil::write_atomic(
+            to,
+            serde_json::json!([at, found]).to_string().as_bytes(),
+            0o644,
+        )?;
+    }
+    Ok(())
+}
+
+/// `axiom web count` (V-728): a service of its own with the one right to read
+/// the firewall and nothing to read from anybody else. As often as the live
+/// feed asks, which leaves its pace in seconds beside its files.
+///
+/// # Errors
+/// The folder cannot be made or written.
+pub fn serve(paths: &Paths, runner: &dyn Runner) -> Result<()> {
+    let to = file(paths);
+    if let Some(folder) = to.parent() {
+        fs::create_dir_all(folder)?;
+        fs::set_permissions(folder, fs::Permissions::from_mode(0o755))?;
+    }
+    let mut read = jiff::Timestamp::UNIX_EPOCH;
+    while crate::signals::pending().is_none() {
+        let pace = fs::read_to_string(super::feed::dir(paths).join("pace"))
+            .ok()
+            .and_then(|t| t.trim().parse::<i64>().ok())
+            .unwrap_or(super::seconds::EVERY);
+        let now = jiff::Timestamp::now();
+        if now.as_second() - read.as_second() >= pace {
+            leave(runner, &to, now.as_millisecond().into())?;
+            read = now;
+        }
+        std::thread::sleep(Duration::from_secs(1));
+    }
+    Ok(())
 }
 
 /// Adds the counters `net.<where>.<in|out>` to `counters`.
@@ -239,6 +301,23 @@ mod tests {
         let table = serde_json::json!({"nftables": [{"set": {"name": "own6", "elem": [{"prefix": {"addr": "2001:db8:1:2::", "len": 64}}]}}]});
         assert_eq!(held(&table.to_string()), own);
         assert_eq!(fill(&BTreeSet::new()), "flush set inet axiom_count own6\n");
+    }
+
+    #[test]
+    fn the_counting_service_leaves_the_counters_with_their_time() {
+        let bench = crate::testing::Bench::new();
+        let file = bench.dir.path().join("counters");
+        leave(bench.runner.as_ref(), &file, 5).unwrap();
+        assert!(!file.exists(), "nothing is written without a table");
+        let table = crate::testing::json_fixture("web", "nft-axiom-count.json");
+        bench.runner.route(
+            "nft -j list table inet axiom_count",
+            Output::exited(0, &table, ""),
+        );
+        leave(bench.runner.as_ref(), &file, 5000).unwrap();
+        let (at, found): (i64, BTreeMap<String, u64>) =
+            serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!((at, found["net.home.in"]), (5000, 1104));
     }
 
     #[test]

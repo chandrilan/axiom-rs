@@ -3,6 +3,7 @@
 use super::{Call, Write, fail, finish, ops, require_root, with_root, wrong_usage};
 
 /// notifications and the web page.
+#[allow(clippy::too_many_lines)] // one arm per command
 pub(super) fn messages(call: &Call<'_>, out: &mut dyn Write, err: &mut dyn Write) -> Option<u8> {
     let Call {
         words,
@@ -100,6 +101,10 @@ pub(super) fn messages(call: &Call<'_>, out: &mut dyn Write, err: &mut dyn Write
         ["web", "feed"] => finish(
             err,
             require_root(owner).and_then(|()| ops::web_feed(paths, clock)),
+        ),
+        ["web", "count"] => finish(
+            err,
+            require_root(owner).and_then(|()| ops::web_count(paths)),
         ),
         ["web", "gate"] => finish(err, crate::web::gate::run()),
         _ => return None,

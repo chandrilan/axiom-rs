@@ -107,7 +107,7 @@ Web cockpit (`axiom web update`, the job `web` when `[web]` is on).
 - `store` (`web.db`)
 - `view` (`data.json` from named fields)
 - `gate` (second lock: `axiom web enroll` and the service `axiom-gate`; `gate::http` one request per connection over the socket, `gate::keys` codes and passkeys, `gate::live` streams and search for unlocked browsers)
-- `feed` (root service `axiom-feed`: newest requests and what runs, every second, to `/run/axiom/live`)
+- `feed` (root service `axiom-feed`: newest requests and what runs, every second, to `/run/axiom/live`); `count` (service `axiom-count`, only `CAP_NET_ADMIN`: reads the counting table for the feed, as often as the feed asks)
 - `logs` (live logs of a container, only while somebody looks)
 - `search` (one packed file per day and the search in it)
 - `safety` (CrowdSec, logins over SSH, open ports, who changed something)

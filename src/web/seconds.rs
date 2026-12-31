@@ -27,7 +27,7 @@ const HOUR_EVERY: i64 = 10;
 const RECENT: i64 = 600;
 /// The columns behind the time. New ones only at the end: the first six are
 /// all that older lines have.
-const COLUMNS: [&str; 13] = [
+const COLUMNS: [&str; 17] = [
     "cpu",
     "mem.used",
     "swap.used",
@@ -41,6 +41,11 @@ const COLUMNS: [&str; 13] = [
     "psi.io",
     "iowait",
     "mem.cache",
+    // V-728: from the counting service.
+    "net.internet.in",
+    "net.internet.out",
+    "net.home.in",
+    "net.home.out",
 ];
 /// What follows for every container as `name=a;b;…`.
 const PER_CONTAINER: [&str; 8] = ["cpu", "mem", "swap", "io", "net", "psi", "rx", "tx"];
@@ -72,10 +77,40 @@ fn tail(paths: &Paths) -> VecDeque<String> {
 /// The counters of one reading and its time.
 type Reading = (i64, BTreeMap<String, u64>);
 
+/// What the counting service read last: the time in milliseconds and the
+/// counters of the table.
+type Counted = (i64, BTreeMap<String, u64>);
+
+/// What it left, unless it has stopped writing.
+fn counted(paths: &Paths, now: i64) -> Option<Counted> {
+    let text = fs::read_to_string(super::count::file(paths)).ok()?;
+    let found: Counted = serde_json::from_str(&text).ok()?;
+    (-5..=30).contains(&(now - found.0 / 1000)).then_some(found)
+}
+
+/// Bytes a second between two of its readings.
+fn between((from, old): &Counted, (to, new): &Counted) -> Option<Vec<(String, f64)>> {
+    let passed = u32::try_from(to - from).ok().filter(|ms| *ms > 0)?;
+    let rate = |(key, now): (&String, &u64)| {
+        let more = u32::try_from(now.checked_sub(*old.get(key)?)?).map_or_else(
+            #[allow(clippy::cast_precision_loss)] // shown with three digits
+            |_| now.saturating_sub(old[key]) as f64,
+            f64::from,
+        );
+        Some((key.clone(), more * 1000.0 / f64::from(passed)))
+    };
+    Some(new.iter().filter_map(rate).collect())
+}
+
 /// Keeps the counters of the readings before.
 #[derive(Default)]
 pub struct Seconds {
     last: Option<Reading>,
+    /// The newest reading of the counting service, the rates up to it and the
+    /// reading at the last line in the files.
+    counted: Option<Counted>,
+    rates: Vec<(String, f64)>,
+    counted_written: Option<Counted>,
     /// The reading of the last line in the files.
     written: Option<Reading>,
     groups: sample::Groups,
@@ -129,10 +164,27 @@ impl Seconds {
         held.extend(sample::units(root, &mut new));
         held.extend(sample::memory(root));
         let new = (now, new);
+        match counted(paths, now) {
+            // Until its next reading the last rates hold.
+            Some(found) if self.counted.as_ref() != Some(&found) => {
+                self.rates = self
+                    .counted
+                    .as_ref()
+                    .and_then(|old| between(old, &found))
+                    .unwrap_or_default();
+                self.counted = Some(found);
+            }
+            Some(_) => {}
+            None => {
+                self.counted = None;
+                self.rates.clear();
+            }
+        }
+        let fine: Vec<(String, f64)> = held.iter().chain(&self.rates).cloned().collect();
         if let Some((_, newest)) = self
             .last
             .as_ref()
-            .and_then(|old| row(old, &new, &held, containers))
+            .and_then(|old| row(old, &new, &fine, containers))
         {
             self.recent
                 .push_back((now, Value::from(newest.clone()).to_string()));
@@ -142,6 +194,13 @@ impl Seconds {
         }
         let mut kept = Ok(());
         if due {
+            // A line is the average since the line before.
+            let since = self.counted_written.as_ref().zip(self.counted.as_ref());
+            let whole = since
+                .and_then(|(old, new)| between(old, new))
+                .unwrap_or_else(|| self.rates.clone());
+            let held: Vec<(String, f64)> = held.iter().cloned().chain(whole).collect();
+            self.counted_written.clone_from(&self.counted);
             if let Some((mut line, _)) = self
                 .written
                 .as_ref()
@@ -384,6 +443,30 @@ mod tests {
     use super::*;
     use crate::testing::Bench;
 
+    /// V-728: what the counting service read becomes rates, which hold until
+    /// its next reading; a service that stopped writing gives none.
+    #[test]
+    fn the_counted_places_are_in_the_values_of_seconds() {
+        let b = Bench::new();
+        let left = |at: i64, bytes: u64| {
+            b.write(
+                "run/axiom/count/counters",
+                &json!([at, {"net.internet.in": bytes}]).to_string(),
+            );
+        };
+        let mut seconds = Seconds::default();
+        let none = BTreeMap::new();
+        left(1_000_000, 100);
+        seconds.tick(&b.paths, 1000, 1, &none).unwrap();
+        left(1_002_000, 4100);
+        seconds.tick(&b.paths, 1002, 1, &none).unwrap();
+        seconds.tick(&b.paths, 1003, 1, &none).unwrap();
+        // Column 14 of the row: behind the time and thirteen others.
+        assert_eq!(seconds.newest[14], json!(2000.0));
+        seconds.tick(&b.paths, 1100, 1, &none).unwrap();
+        assert_eq!(seconds.newest[14], Value::Null);
+    }
+
     #[test]
     fn lines_are_appended_every_few_seconds_and_read_back_in_steps() {
         let b = Bench::new();
@@ -414,7 +497,7 @@ mod tests {
         assert_eq!(seen["max"]["mem.used"], json!([null, 614_400.0]));
         assert_eq!(seen["avg"]["c.mem:app"], json!([null, 2048.0]));
         assert_eq!(seen["max"]["c.mem:app"], Value::Null);
-        assert_eq!(seconds.newest[14]["app"][1], json!(2048.0));
+        assert_eq!(seconds.newest[18]["app"][1], json!(2048.0));
         let hour: Value = serde_json::from_str(&seconds.due(1019).unwrap()).unwrap();
         assert_eq!(hour["avg"]["c.mem:app"][359], 2048.0);
         assert_eq!(hour["recent"][0][0], 1003);

@@ -10,7 +10,7 @@ Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected n
 
 What no row below says. Delete an entry when it is done or decided.
 
-- **Goal:** what goes out of the server and what comes in is readable at a glance, with values, apart from each other; traffic between containers never in the same picture. Container and project views are as clear as the others, and every explanation fits the view shown, in all of the monitoring. Open: the operator's judgement after the release; V-728.
+- **Goal:** what goes out of the server and what comes in is readable at a glance, with values, apart from each other; traffic between containers never in the same picture. Container and project views are as clear as the others, and every explanation fits the view shown, in all of the monitoring. Open: the operator's judgement after the release.
 - **Not yet looked at:** the new views with real data on a phone; explanations outside the view "Resources".
 - **Release:** only after a batch of changes, not after each one. The operator starts the release workflow.
 - **Line speed:** a detail of the installation, see `docker-stacks`.
@@ -19,7 +19,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-728 | Change | Web / Network | Internet and home network also every few seconds, as the network cards were live before: a small service of its own with `CAP_NET_ADMIN` and no input reads the counting table and writes the numbers for the live feed. | V-722 puts the counted values on the main cards, and they exist once a minute; the feed has no access to the table. It is a new service with a right over the network, so the operator decides. | open |
 
 ## Rejected
 

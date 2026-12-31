@@ -364,3 +364,4 @@ Web cockpit (server)
 | `axiom web space` | Timer: measure who uses the space |
 | `axiom web gate` | Service: checks codes and passkeys |
 | `axiom web feed` | Service: what happens right now |
+| `axiom web count` | Service: internet and home network, live |

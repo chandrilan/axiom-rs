@@ -68,8 +68,8 @@ const HELP = {
   load: 'How many tasks run or wait for a core or a disk, on average. Above the number of cores, tasks queue up.',
   disk: 'What all disks together read and write per second.',
   netsum: 'Everything received from and sent to the internet since the left edge, added up: the curve rises with what goes through.',
-  net: 'What the server exchanges with the internet through its network cards, by the address at the other end. Counted once a minute. A dashed line is the speed of your line, if it is set.',
-  nethome: 'What the server exchanges with devices in the home network. Counted once a minute.',
+  net: 'What the server exchanges with the internet through its network cards, by the address at the other end. A dashed line is the speed of your line, if it is set.',
+  nethome: 'What the server exchanges with devices in the home network.',
   netall: 'What goes through the network cards of the server, to the internet and the home network together: shown where the two were not counted apart.',
   ...Object.fromEntries(['io.system', 'io.data', 'io.backup'].map(id => [id, 'What this disk reads and writes per second. For a mirror both disks count: a write goes to both.'])),
   use: 'How full each disk is.',
@@ -102,7 +102,7 @@ const asked = new Set();
 // The short ranges, in values of seconds.
 const SHORT = { m1: 60, m10: 600, m30: 1800, hour: 3600 }; // seconds
 // What a value of the stream holds behind its time, then every container.
-const COLUMNS = ['cpu', 'mem.used', 'swap.used', 'disk.read', 'disk.write', 'load', 'net.in', 'net.out', 'psi.cpu', 'psi.mem', 'psi.io', 'iowait', 'mem.cache'];
+const COLUMNS = ['cpu', 'mem.used', 'swap.used', 'disk.read', 'disk.write', 'load', 'net.in', 'net.out', 'psi.cpu', 'psi.mem', 'psi.io', 'iowait', 'mem.cache', 'net.internet.in', 'net.internet.out', 'net.home.in', 'net.home.out'];
 const EACH = ['cpu', 'mem', 'swap', 'io', 'net', 'psi', 'rx', 'tx'];
 const keep = (k, v) => { try { localStorage.setItem(k, v) } catch { /* only for this visit */ } };
 const kept = (k, list, other) => { try { const v = localStorage.getItem(k); return list.includes(v) ? v : other } catch { return other } };
@@ -252,7 +252,7 @@ const seconds = whole => {
   // What is measured once a minute holds until the next value is due (V-724):
   // without it the newest stretch, or the whole short view, would be empty.
   for (const lines of [avg, max]) for (const [k, into] of Object.entries(lines)) {
-    if (COLUMNS.includes(k) || PART_TIME.test(k) || !minute?.avg[k]) continue;
+    if (sums[k] || PART_TIME.test(k) || !minute?.avg[k]) continue;
     const at = minute.avg[k].findLastIndex(x => x !== null), until = minute.start + (at + 1) * minute.step;
     if (at < 0) continue;
     for (let i = 0; i < n; i++) if (start + i * step >= until && start + i * step < until + 90) into[i] ??= minute[lines === avg ? 'avg' : 'max'][k][at];

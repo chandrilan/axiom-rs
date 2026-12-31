@@ -26,7 +26,12 @@ pub fn timers(roles: Roles, web: bool) -> Vec<&'static str> {
         timers.push(MOUNT_UNIT);
     }
     if web {
-        timers.extend(["axiom-gate.socket", "axiom-feed.service", "axiom-look.path"]);
+        timers.extend([
+            "axiom-gate.socket",
+            "axiom-feed.service",
+            "axiom-look.path",
+            "axiom-count.service",
+        ]);
     }
     timers
 }
@@ -94,6 +99,44 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 MemoryMax=256M
 TasksMax=64
+
+[Install]
+WantedBy=multi-user.target
+";
+
+/// Reads the counting table of the firewall for the live feed (V-728). Its one
+/// right is the network administration that needs, and nobody can talk to it.
+const COUNT: &str = "[Unit]
+Description=AXIOM web cockpit, counts internet and home network
+
+[Service]
+Type=exec
+ExecStart=/usr/local/bin/axiom web count
+Restart=on-failure
+RestartSec=10
+Nice=5
+RuntimeDirectory=axiom/count
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+CapabilityBoundingSet=CAP_NET_ADMIN
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectClock=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+MemoryMax=64M
+TasksMax=16
 
 [Install]
 WantedBy=multi-user.target
@@ -241,6 +284,7 @@ pub fn files(roles: Roles, web: bool) -> Vec<(&'static str, String)> {
             ),
         ));
         files.push(("axiom-look.path", LOOK_PATH.to_owned()));
+        files.push(("axiom-count.service", COUNT.to_owned()));
     }
     files
 }
@@ -354,19 +398,23 @@ pub fn enable_added(runner: &dyn Runner, logger: &Logger, web: bool) {
         systemctl(&["is-enabled", unit])
             .is_some_and(|o| o.success() && o.stdout.trim() == "enabled")
     };
-    if !web || !enabled("axiom-gate.socket") || enabled("axiom-look.path") {
+    if !web || !enabled("axiom-gate.socket") {
         return;
     }
-    let done = [
-        &["daemon-reload"][..],
-        &["enable", "--now", "axiom-look.path"],
-    ]
-    .iter()
-    .all(|args| systemctl(args).is_some_and(|o| o.success()));
-    if done {
-        logger.info("axiom-look.path: enabled.");
-    } else {
-        logger.warn("axiom-look.path could not be enabled; run 'axiom setup --enable-timers'.");
+    for unit in ["axiom-look.path", "axiom-count.service"] {
+        if enabled(unit) {
+            continue;
+        }
+        let done = [&["daemon-reload"][..], &["enable", "--now", unit]]
+            .iter()
+            .all(|args| systemctl(args).is_some_and(|o| o.success()));
+        if done {
+            logger.info(&format!("{unit}: enabled."));
+        } else {
+            logger.warn(&format!(
+                "{unit} could not be enabled; run 'axiom setup --enable-timers'."
+            ));
+        }
     }
 }
 
@@ -419,7 +467,12 @@ pub fn enable(
         .collect();
     if web {
         // They run already, perhaps with the units of before. Sessions stay.
-        step(&["try-restart", "axiom-feed.service", "axiom-gate.service"])?;
+        step(&[
+            "try-restart",
+            "axiom-feed.service",
+            "axiom-gate.service",
+            "axiom-count.service",
+        ])?;
     }
     if !failed.is_empty() {
         return Err(crate::error::Error::failure(format!(
@@ -553,7 +606,12 @@ mod tests {
         assert_eq!(all[6].0, "axiom-gate.service");
         assert_eq!(
             timers(Roles::ALL, true)[3..],
-            ["axiom-gate.socket", "axiom-feed.service", "axiom-look.path"]
+            [
+                "axiom-gate.socket",
+                "axiom-feed.service",
+                "axiom-look.path",
+                "axiom-count.service"
+            ]
         );
         assert!(LOOK_PATH.contains(crate::web::WAKE));
         assert!(FEED.contains(&format!("ExecStart={EXE} web feed\n")));
