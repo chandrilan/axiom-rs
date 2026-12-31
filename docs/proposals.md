@@ -19,7 +19,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-734 | Change | Web / Traffic | In "By day and month", the days and months from before the counting also show what the web services sent to the home network and to the internet, from the access logs, marked as only a part of the total. | Operator 2026-12-31 wants to see the split of older months. The network cards were counted only in one sum then; the access logs know the origin, but only of requests through the reverse proxy and only what was sent. | open |
 
 ## Rejected
 
