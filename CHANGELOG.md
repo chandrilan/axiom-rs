@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.58.0 (2026-12-31)
+
+### Before the update
+- Nothing to do.
+
 ### New
 - **Web:** internet and home network are measured every few seconds like the other live curves, by a new small service, `axiom-count`, that may only administer the network. (V-728)
 
