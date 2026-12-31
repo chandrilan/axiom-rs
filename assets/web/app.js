@@ -785,6 +785,22 @@ const area = (id, p, col, show, bar) => {
     mark.setAttribute('d', `M${X(x[0])} 20V${H - 22}`); said.textContent = `${short ? stamp(x[0]) : date(x[0])} · ${show(x[1])}`;
   };
 };
+// V-675: a day's average rate times its seconds; today only as far as it is.
+let movedMonths = false;
+const moved = () => {
+  const by = new Map();
+  for (const [at, key] of ['net.in', 'net.out'].entries()) for (const [t, avg] of long_.lines[key]) {
+    const day = new Date(t * 1000), when = movedMonths ? Date.UTC(day.getUTCFullYear(), day.getUTCMonth()) / 1000 : t;
+    const sums = by.get(when) || [0, 0]; sums[at] += avg * Math.min(86400, Math.max(0, long_.at - t)); by.set(when, sums);
+  }
+  const name = t => new Date(t * 1000).toLocaleDateString(loc === 'de-DE' ? loc : 'en-GB', movedMonths ? { month: 'long', year: 'numeric', timeZone: 'UTC' } : { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  put('movedby', [['Days', false], ['Months', true]].map(([x, m]) => h('button', { 'data-months': String(m), 'data-k': 'mv:' + x, 'aria-pressed': String(movedMonths === m) }, x)));
+  put('moved', [...by].sort((a, b) => b[0] - a[0]).slice(0, movedMonths ? 120 : 31).map(([t, [got, sent]]) => h('tr', {}, h('td', {}, name(t)), h('td', {}, size(got)), h('td', {}, size(sent)))));
+};
+document.getElementById('movedwrap').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b || !long_) return;
+  movedMonths = b.dataset.months === 'true'; moved();
+});
 const months = () => {
   if (!long_) return;
   if (view === 'traffic') {
@@ -792,6 +808,7 @@ const months = () => {
     put('lts', ['', ...new Set(long_.days.map(d => d[1]).filter(AX.shows))].map(x => h('button', { 'data-svc': x, 'data-k': 'l:' + x, 'aria-pressed': String(svc === x) }, x ? nice(x) : 'All')));
     $('ltcap').textContent = tr`${num(sum(mine, d => d[3]))} requests so far. Nothing is deleted, old days are packed; all data together take ${size(long_.bytes)}.`;
     area('ltc', [...by].sort((a, b) => a[0] - b[0]), 'var(--traffic)', num, true);
+    moved();
   }
 };
 const history_ = async () => { if (long_ && Date.now() / 1000 - long_.at < 1000) { months(); return long_ } try { const r = await fetch('long.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { long_ = await r.json(); months() } } catch { /* the next visit asks again */ } return long_ };
