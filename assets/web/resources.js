@@ -33,6 +33,7 @@ const CHARTS = [
   ['netall', 'Network: all network cards', rate, [['net.in', 'Received', '--line2'], ['net.out', 'Sent out', '--traffic']]],
   // What has added up in the time shown (V-713).
   ['netsum', 'Internet, added up', size, [['sum.net.internet.in', 'Received', '--line2'], ['sum.net.internet.out', 'Sent out', '--traffic']]],
+  ['nethomesum', 'Home network, added up', size, [['sum.net.home.in', 'Received', '--line2'], ['sum.net.home.out', 'Sent out', '--traffic']]],
   // Only split by container or project: it has no line of the server, and it
   // holds traffic between containers, so it never stands under "Total" (V-727).
   ['netc', 'Network of the containers', rate, []],
@@ -49,7 +50,7 @@ const CHARTS = [
 const AREAS = [
   ['Processor', ['cpu'], ['psi', 'load']],
   ['RAM', ['mem'], ['swap']],
-  ['Network', ['net', 'nethome', 'netall'], ['netsum', 'netc', 'req', 'slow']],
+  ['Network', ['net', 'netall'], ['netsum', 'nethome', 'nethomesum', 'netc', 'req', 'slow']],
   ['Disks', ['io.system', 'io.data', 'io.backup'], ['busy', 'wait', 'queue', 'iotime', 'disk']],
   ['Space used', ['use'], []],
   ['Temperature', ['temp'], ['sensors', 'fans']],
@@ -68,6 +69,7 @@ const HELP = {
   load: 'How many tasks run or wait for a core or a disk, on average. Above the number of cores, tasks queue up.',
   disk: 'What all disks together read and write per second.',
   netsum: 'Everything received from and sent to the internet since the left edge, added up: the curve rises with what goes through.',
+  nethomesum: 'Everything received from and sent to devices in the home network since the left edge, added up.',
   net: 'What the server exchanges with the internet through its network cards, by the address at the other end. A dashed line is the speed of your line, if it is set.',
   nethome: 'What the server exchanges with devices in the home network.',
   netall: 'What goes through the network cards of the server, to the internet and the home network together: shown where the two were not counted apart.',
@@ -159,7 +161,7 @@ const view = () => added(ranged());
 // The rates of the network, summed up from the first moment shown.
 const added = v => {
   if (!v) return v;
-  for (const key of ['net.internet.in', 'net.internet.out']) {
+  for (const key of ['net.internet.in', 'net.internet.out', 'net.home.in', 'net.home.out']) {
     const line = v.avg[key]; if (!line || !known(line).length) continue;
     let all = 0;
     v.avg['sum.' + key] = line.map(x => x === null || x === undefined ? null : all += x * v.step);

@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Changed
+- **Web:** the main view shows only "Network: internet"; "Network: home network" is behind "Details", with a sum of its own, "Home network, added up". (V-735)
+
 ### Internal
 - **Web:** `axiom-count` asks `nft` for the counters only, which takes less processor time.
 

@@ -19,7 +19,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-735 | Change | Web / Network | The main view shows under "Network" only "Network: internet". "Network: home network" moves behind "Details", below "Internet, added up", and gets its own sum "Home network, added up" next to it. | Operator 2026-12-31 asked why both curves are in the main view and why there is only one sum. V-722 put the two cards side by side and limited the sum to the internet, so that a home upload never looks like internet traffic; apart cards already ensure that. | open |
 
 ## Rejected
 
