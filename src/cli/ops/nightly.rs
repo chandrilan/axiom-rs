@@ -129,6 +129,54 @@ pub(in crate::cli) fn status(
     Ok(0)
 }
 
+/// What the night keeps and checks besides its steps: measurements, storage
+/// forecast, monthly figures and the health checks (best effort).
+fn archive(
+    services: &Services,
+    paths: &Paths,
+    clock: &Clock,
+    history: Option<&crate::history::History>,
+    notifier: &crate::notify::Notifier<'_>,
+) {
+    let at = Timestamp::now().as_second();
+    if let Some(history) = history {
+        crate::nightly::measure::record(
+            services.runner.as_ref(),
+            history,
+            &services.logger,
+            paths,
+            at,
+        );
+        crate::nightly::measure::record_repositories(
+            services.runner.as_ref(),
+            history,
+            &services.logger,
+            &crate::borgcheck::configured_repositories(&services.config),
+            at,
+        );
+        let monday = Timestamp::from_second(at)
+            .is_ok_and(|t| clock.zone.to_datetime(t).weekday() == jiff::civil::Weekday::Monday);
+        crate::history::storage_forecast(history, paths, notifier, at, monday);
+        let open: Vec<String> = health::open_findings(paths)
+            .into_iter()
+            .map(|(_, key, _)| key)
+            .collect();
+        crate::history::monthly(history, paths, notifier, at, &clock.zone, &open);
+    }
+    let env = health::Env {
+        paths,
+        runner: &services.runner,
+        logger: &services.logger,
+        history,
+        now: at,
+        zone: clock.zone.clone(),
+    };
+    let alerts = health::run(&env);
+    services
+        .logger
+        .info(&format!("Health run finished: {alerts} alert(s)."));
+}
+
 /// `axiom boot recover`.
 pub(in crate::cli) fn boot_recover(
     services: &Services,
@@ -144,6 +192,11 @@ pub(in crate::cli) fn boot_recover(
     let compose = lists::entries(paths, &services.logger, List::ManagedCompose, false)?;
     let state = RunState::new(paths.run_marker());
     let nightly_step = std::env::var("AXIOM_NIGHTLY_STEP").is_ok_and(|v| v == "1");
+    // V-715: a night that restarted leaves its archive for afterwards; its
+    // marker carries the summary of the night and goes once all is verified.
+    let marker = paths.planned_reboot_file();
+    let of_night = std::fs::read_to_string(&marker)
+        .is_ok_and(|m| m.lines().any(|l| l.starts_with("summary=")));
     with_env(services, paths, clock, |env| {
         let now = || Timestamp::now().as_second();
         let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
@@ -159,7 +212,14 @@ pub(in crate::cli) fn boot_recover(
             scheduled: std::env::var("AXIOM_TICK_JOB").is_ok_and(|v| !v.is_empty()),
         }
         .run()
-    })?
+    })??;
+    if of_night && !marker.exists() {
+        let http = UreqHttp::new();
+        let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
+        let history = super::open_history(&services.logger, &paths.history_db());
+        archive(services, paths, clock, history.as_ref(), &notifier);
+    }
+    Ok(())
 }
 
 /// `axiom nightly`: the whole night; `Ok(false)` is a failed night whose
@@ -188,45 +248,7 @@ pub(in crate::cli) fn nightly_run(
     let snapshots = crate::btrfs::root_layout(services.runner.as_ref()).is_some();
     let steps = SystemSteps { debug };
     let now = || Timestamp::now().as_second();
-    let after = || {
-        let at = now();
-        if let Some(history) = &history {
-            crate::nightly::measure::record(
-                services.runner.as_ref(),
-                history,
-                &services.logger,
-                paths,
-                at,
-            );
-            crate::nightly::measure::record_repositories(
-                services.runner.as_ref(),
-                history,
-                &services.logger,
-                &crate::borgcheck::configured_repositories(&services.config),
-                at,
-            );
-            let monday = Timestamp::from_second(at)
-                .is_ok_and(|t| clock.zone.to_datetime(t).weekday() == jiff::civil::Weekday::Monday);
-            crate::history::storage_forecast(history, paths, &notifier, at, monday);
-            let open: Vec<String> = health::open_findings(paths)
-                .into_iter()
-                .map(|(_, key, _)| key)
-                .collect();
-            crate::history::monthly(history, paths, &notifier, at, &clock.zone, &open);
-        }
-        let env = health::Env {
-            paths,
-            runner: &services.runner,
-            logger: &services.logger,
-            history: history.as_ref(),
-            now: at,
-            zone: clock.zone.clone(),
-        };
-        let alerts = health::run(&env);
-        services
-            .logger
-            .info(&format!("Health run finished: {alerts} alert(s)."));
-    };
+    let after = || archive(services, paths, clock, history.as_ref(), &notifier);
     let mut skip = crate::nightly::skipped_steps(services.config.text("NIGHTLY_SKIP"));
     // V-411: the backup step holds AIO's backup then.
     if services.config.aio_own_backup() {

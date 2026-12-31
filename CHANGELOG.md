@@ -15,7 +15,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 
-- **Night:** a planned restart no longer ends as a failed night with false findings and an undeliverable forecast: a night that restarts leaves out its measurements, forecast and health checks, and a run that is being stopped reports nothing (V-715).
+- **Night:** a planned restart no longer ends as a failed night with false findings and an undeliverable forecast: a night that restarts does its measurements, forecast and health checks after the verified restart, and a run that is being stopped reports nothing (V-715).
 - **Cockpit:** "failed" of the last night was not translated (V-717).
 - **Storage:** no warning about "nofail" for subvolumes of the system's own file system (V-718).
 - **Messages:** a failed mailer is named with its status, not with `Some(1)` (V-719).
