@@ -236,11 +236,7 @@ impl Job {
     fn own(definition: &Definition) -> Self {
         Self {
             script: Some(definition.file.clone()),
-            beside: match (definition.exclusive, definition.when_idle) {
-                (true, _) => Beside::Excludes,
-                (false, true) => Beside::Waits,
-                (false, false) => Beside::Runs,
-            },
+            beside: definition.beside(),
             ..Self::new(
                 definition.name.clone(),
                 ["script", &definition.name].map(str::to_owned).to_vec(),

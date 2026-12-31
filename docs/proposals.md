@@ -21,7 +21,6 @@ What no row below says. Delete an entry when it is done or decided.
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. | open |
-| V-743 | Change | Schedule | The declared rule of a job (`tick::conf::beside`, the header of a script) is what the start check reads, for every job and caller; no job calls the check on its own. | Rest of V-738 (0.60.0): the declaration of a built-in job is only shown by `axiom schedule`; `storage defrag`, `storage tidy` and `storage-apt` still ask for the wait in their own code, and the two can drift apart. | approved |
 
 ## Rejected
 

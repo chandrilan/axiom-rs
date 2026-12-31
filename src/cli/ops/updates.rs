@@ -77,16 +77,6 @@ pub(in crate::cli) fn updates_run(
         .text("HOSTNAME")
         .unwrap_or_default()
         .to_owned();
-    // V-738: the storage node's own apt job waits like every job.
-    if std::env::var("AXIOM_TICK_JOB").is_ok_and(|job| job == "storage-apt")
-        && let Some(reason) =
-            crate::defer::put_off(paths, &Locks::open(paths.lock_dir())?, "storage-apt")
-    {
-        services
-            .logger
-            .info(&format!("Updates are deferred: {reason}."));
-        return Ok(());
-    }
     let ran = locked_run(
         services,
         paths,

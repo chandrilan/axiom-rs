@@ -346,10 +346,6 @@ fn tidy(
     };
     let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
     if !dry {
-        if let Some(reason) = crate::defer::put_off(paths, &locks, "storage-tidy") {
-            say(&format!("storage tidy: not now, {reason}."));
-            return 0;
-        }
         // Noted while it runs: a restart starts it anew (V-738).
         crate::defer::again(paths, "storage-tidy");
     }
@@ -418,10 +414,6 @@ fn defrag(services: &super::Services, paths: &Paths, dry: bool, say: &dyn Fn(&st
         return crate::pi::EXIT_BUSY;
     };
     let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
-    if !dry && let Some(reason) = crate::defer::put_off(paths, &locks, "storage-defrag") {
-        say(&format!("storage defrag: not now, {reason}."));
-        return 0;
-    }
     if !dry {
         crate::defer::clear(paths, "storage-defrag");
     }

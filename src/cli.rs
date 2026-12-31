@@ -55,7 +55,13 @@ pub fn run(
         inner: err,
         seen: Vec::new(),
     };
-    let code = dispatch(args, paths, owner, clock, out, &mut tee);
+    let code = match waits(args, paths, owner) {
+        Some((job, reason)) => {
+            let _ = writeln!(out, "{job}: not now, {reason}.");
+            0
+        }
+        None => dispatch(args, paths, owner, clock, out, &mut tee),
+    };
     let mut told = crate::notify::reports_received() > received_before;
     let scheduled = std::env::var_os("AXIOM_TICK_JOB");
     if code == crate::error::BUSY {
@@ -125,6 +131,19 @@ pub fn run(
         }
     }
     code
+}
+
+/// V-743: a job whose declared rule says to wait does not even start.
+fn waits(args: &[String], paths: &Paths, owner: OwnerCheck) -> Option<(String, String)> {
+    if owner != OwnerCheck::Root || args.iter().any(|a| a == "--dry-run") {
+        return None;
+    }
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|w| *w != "--debug")
+        .collect();
+    crate::defer::gate_command(paths, &words)
 }
 
 /// The job ran: a retry that was pending is settled. An own script and the

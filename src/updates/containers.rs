@@ -198,6 +198,103 @@ pub fn observe_restart(env: &Env<'_>, now: i64) {
     }
 }
 
+/// V-188: a Compose file without any matching container was not checked;
+/// that is said aloud instead of passing as healthy.
+fn warn_unjudged(env: &Env<'_>, files: &[String]) {
+    if files.is_empty() {
+        return;
+    }
+    let list = files.join(" ");
+    env.logger.warn(&format!(
+        "No container of these Compose files was found by its label, so they were not checked: {list}."
+    ));
+    env.notify.notify(
+        Level::Alert(Why::ActionNeeded("docker compose ls")),
+        "AXIOM container check saw no container",
+        &format!(
+            "After the update no container carrying the label of these Compose files was found, so their health was not checked: {list}. Check the path spelling of the file (symlink, different -f path) or the stack by hand."
+        ),
+        None,
+    );
+}
+
+/// Waits until the containers of `files` are up and healthy.
+fn settle(env: &Env<'_>, sleep: &dyn Fn(Duration), files: &[&String]) -> Result<(), String> {
+    let format = ps_format();
+    let mut last = Verdict::default();
+    for round in 1..=SETTLE_ROUNDS {
+        let out = docker(env, PS_LIMIT, &["ps", "-a", "--format", &format]);
+        if !out.success() {
+            return Err("docker ps failed; the containers could not be checked".to_owned());
+        }
+        last = judge(&out.stdout, files);
+        if last.bad.is_empty() && last.starting.is_empty() {
+            warn_unjudged(env, &last.unjudged);
+            return Ok(());
+        }
+        if round < SETTLE_ROUNDS {
+            env.logger.info(&format!(
+                "{} container(s) not ready yet (round {round} of {SETTLE_ROUNDS}); checking again in {}s.",
+                last.bad.len() + last.starting.len(),
+                settle_pause().as_secs()
+            ));
+            sleep(settle_pause());
+        }
+    }
+    let mut names = last.bad;
+    names.extend(last.starting);
+    Err(format!(
+        "These containers are not healthy after the restart: {}",
+        names.join(" ")
+    ))
+}
+
+/// V-741: right after the start that follows the snapshot, while Borg reads:
+/// a new image that does not come up goes back at once. The URLs and the rest
+/// stay for the update stage, which also keeps the record. Never fails.
+pub fn judge_start(env: &Env<'_>, now: i64, sleep: &dyn Fn(Duration), files: &[String]) {
+    let mut rollback = super::rollback::Rollback::new(env);
+    if rollback.observe(now, PENDING_MAX_AGE).is_empty()
+        || rollback.load_pending(now, PENDING_MAX_AGE).is_err()
+    {
+        return;
+    }
+    let all: Vec<&String> = files.iter().collect();
+    let looping = |rollback: &super::rollback::Rollback<'_>| {
+        let names = rollback.restarting(RESTART_LIMIT);
+        (!names.is_empty()).then(|| {
+            format!(
+                "These containers restart again and again: {}",
+                names.join(" ")
+            )
+        })
+    };
+    let Some(reason) = settle(env, sleep, &all)
+        .err()
+        .or_else(|| looping(&rollback))
+    else {
+        return;
+    };
+    let reverted = rollback.revert();
+    let text = format!(
+        "{} Put back the old image of: {}. Could not put back: {}. Data was not touched.",
+        crate::error::sentence(&reason),
+        or_none(&reverted.done),
+        or_none(&reverted.failed)
+    );
+    env.logger.warn(&text);
+    env.notify.notify(
+        Level::Alert(if reverted.failed.is_empty() {
+            Why::ActionNeeded("docker compose ls")
+        } else {
+            Why::ServiceDown
+        }),
+        "AXIOM put back a new image right after the start",
+        &text,
+        None,
+    );
+}
+
 /// Phase 1: `axiom updates pull`.
 ///
 /// # Errors
@@ -568,56 +665,10 @@ impl Updates<'_> {
         docker(self.env, limit, args)
     }
 
-    /// V-188: a Compose file without any matching container was not checked;
-    /// that is said aloud instead of passing as healthy.
-    fn warn_unjudged(&self, files: &[String]) {
-        if files.is_empty() {
-            return;
-        }
-        let list = files.join(" ");
-        self.env.logger.warn(&format!(
-            "No container of these Compose files was found by its label, so they were not checked: {list}."
-        ));
-        self.env.notify.notify(
-            Level::Alert(Why::ActionNeeded("docker compose ls")),
-            "AXIOM container check saw no container",
-            &format!(
-                "After the update no container carrying the label of these Compose files was found, so their health was not checked: {list}. Check the path spelling of the file (symlink, different -f path) or the stack by hand."
-            ),
-            None,
-        );
-    }
-
     /// Containers of the updated projects, in rounds: recreated containers
     /// need time before they answer.
     fn containers_settle(&self, files: &[&String]) -> Result<(), String> {
-        let format = ps_format();
-        let mut last = Verdict::default();
-        for round in 1..=SETTLE_ROUNDS {
-            let out = self.docker_call(PS_LIMIT, &["ps", "-a", "--format", &format]);
-            if !out.success() {
-                return Err("docker ps failed; the containers could not be checked".to_owned());
-            }
-            last = judge(&out.stdout, files);
-            if last.bad.is_empty() && last.starting.is_empty() {
-                self.warn_unjudged(&last.unjudged);
-                return Ok(());
-            }
-            if round < SETTLE_ROUNDS {
-                self.env.logger.info(&format!(
-                    "{} container(s) not ready yet (round {round} of {SETTLE_ROUNDS}); checking again in {}s.",
-                    last.bad.len() + last.starting.len(),
-                    settle_pause().as_secs()
-                ));
-                (self.sleep)(settle_pause());
-            }
-        }
-        let mut names = last.bad;
-        names.extend(last.starting);
-        Err(format!(
-            "These containers are not healthy after the restart: {}",
-            names.join(" ")
-        ))
+        settle(self.env, self.sleep, files)
     }
 
     /// Whether the restarted containers work: settled, the URLs answer, and

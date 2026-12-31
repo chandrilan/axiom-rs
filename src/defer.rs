@@ -5,9 +5,10 @@
 //! hand never leaves a note behind.
 
 use crate::fsutil;
-use crate::lock::Locks;
+use crate::lock::{Locks, MaintenanceLock};
 use crate::monitor::checks::{RunKind, inspect_run_marker_at};
 use crate::paths::Paths;
+use crate::tick::conf::Beside;
 use std::fs;
 use std::path::PathBuf;
 
@@ -52,13 +53,54 @@ pub fn again(paths: &Paths, job: &str) {
     let _ = mark(paths, job, tick.as_deref(), new_slot, now);
 }
 
-/// The one rule of a job that waits for maintenance (V-738): the reason if it
-/// has to, and then the tick starts it again.
+/// What [`gate`] answers.
+#[derive(Debug)]
+pub enum Start {
+    /// Run now; holds the maintenance lock if the job keeps maintenance out.
+    Go(Option<MaintenanceLock>),
+    /// Not now, and why. The tick starts it again.
+    Later(String),
+}
+
+/// The one start check (V-738, V-743): what a job's declared rule allows
+/// right now, for every job and caller.
+///
+/// # Errors
+/// The maintenance lock cannot be used.
+pub fn gate(paths: &Paths, locks: &Locks, beside: Beside) -> crate::error::Result<Start> {
+    if matches!(beside, Beside::Runs | Beside::Own) {
+        return Ok(Start::Go(None));
+    }
+    if let Some(reason) = maintenance_wait_reason(paths, locks) {
+        return Ok(Start::Later(reason));
+    }
+    if beside == Beside::Waits {
+        return Ok(Start::Go(None));
+    }
+    Ok(locks.maintenance()?.map_or_else(
+        || Start::Later("a maintenance run is active".to_owned()),
+        |lock| Start::Go(Some(lock)),
+    ))
+}
+
+/// [`gate`] for a command line that is a job of AXIOM on this machine,
+/// started by the tick, by hand or from the cockpit: job and reason if it has
+/// to wait.
 #[must_use]
-pub fn put_off(paths: &Paths, locks: &Locks, job: &str) -> Option<String> {
-    let reason = maintenance_wait_reason(paths, locks)?;
-    again(paths, job);
-    Some(reason)
+pub fn gate_command(paths: &Paths, words: &[&str]) -> Option<(String, String)> {
+    let config = crate::tick::conf::Config::load(paths);
+    let job = config.jobs.iter().find(|job| {
+        job.script.is_none() && (job.relevant || job.expr_text != "off") && job.command == words
+    })?;
+    if job.beside != Beside::Waits {
+        return None;
+    }
+    let locks = Locks::open(paths.lock_dir()).ok()?;
+    let Ok(Start::Later(reason)) = gate(paths, &locks, job.beside) else {
+        return None;
+    };
+    again(paths, &job.name);
+    Some((job.name.clone(), reason))
 }
 
 /// The job ran to its end. A shutdown keeps the note, so that the tick starts
@@ -149,6 +191,34 @@ pub fn clear(paths: &Paths, job: &str) {
 mod tests {
     use super::*;
     use crate::testing::Bench;
+
+    #[test]
+    fn the_declared_rule_decides_the_start() {
+        // V-743.
+        let bench = Bench::new();
+        bench.write("etc/axiom/config.toml", "ROLES = [\"storage-node\"]\n");
+        let paths = &bench.paths;
+        let locks = Locks::open(paths.lock_dir()).unwrap();
+        let held = locks.maintenance().unwrap();
+        for (beside, waits) in [
+            (Beside::Runs, false),
+            (Beside::Own, false),
+            (Beside::Waits, true),
+            (Beside::Excludes, true),
+        ] {
+            let answer = gate(paths, &locks, beside).unwrap();
+            assert_eq!(matches!(answer, Start::Later(_)), waits, "{beside:?}");
+        }
+        let words = ["storage", "defrag"];
+        assert_eq!(gate_command(paths, &words).unwrap().0, "storage-defrag");
+        assert!(gate_command(paths, &["storage", "scrub"]).is_none());
+        drop(held);
+        assert!(gate_command(paths, &words).is_none());
+        assert!(matches!(
+            gate(paths, &locks, Beside::Excludes).unwrap(),
+            Start::Go(Some(_))
+        ));
+    }
 
     #[test]
     fn only_the_tick_job_itself_asks_and_only_once_per_window() {

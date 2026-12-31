@@ -60,6 +60,19 @@ pub struct Definition {
     pub alert_after: u64,
 }
 
+impl Definition {
+    /// How the header says the script stands to maintenance.
+    #[must_use]
+    pub fn beside(&self) -> crate::tick::conf::Beside {
+        use crate::tick::conf::Beside;
+        match (self.exclusive, self.when_idle) {
+            (true, _) => Beside::Excludes,
+            (false, true) => Beside::Waits,
+            (false, false) => Beside::Runs,
+        }
+    }
+}
+
 /// A script or a folder that cannot be used.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Problem {
@@ -450,20 +463,12 @@ pub fn run(
         logger.debug(&format!("Job {name} is running already."));
         return Ok(true);
     };
-    if (job.when_idle || job.exclusive)
-        && let Some(reason) = defer::maintenance_wait_reason(env.paths, locks)
-    {
-        defer_run(env, name, tick, &reason);
-        return Ok(true);
-    }
-    let _maintenance = if job.exclusive {
-        let Some(lock) = locks.maintenance()? else {
-            defer_run(env, name, tick, "a maintenance run is active");
+    let _maintenance = match defer::gate(env.paths, locks, job.beside())? {
+        defer::Start::Go(lock) => lock,
+        defer::Start::Later(reason) => {
+            defer_run(env, name, tick, &reason);
             return Ok(true);
-        };
-        Some(lock)
-    } else {
-        None
+        }
     };
     let script = &job.file;
     if let Err(error) = check_script(script, owner) {

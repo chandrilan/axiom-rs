@@ -476,7 +476,9 @@ impl<'a> Backup<'a> {
         let lanes: Vec<Vec<String>> = taken().map(|group| group.compose.clone()).collect();
         let files: Vec<String> = lanes.iter().flatten().cloned().collect();
         self.services.raise(&lanes);
-        self.start_or_fail(&files, REASON)
+        self.start_or_fail(&files, REASON)?;
+        crate::updates::containers::judge_start(self.env, (self.clock)(), self.sleep, &files);
+        Ok(())
     }
 
     /// Records what runs; nothing is stopped yet.

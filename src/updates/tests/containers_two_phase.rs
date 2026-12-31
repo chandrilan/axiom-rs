@@ -779,3 +779,36 @@ fn an_unhealthy_new_image_goes_back_even_without_a_backup() {
             .any(|c| c == "docker tag axiom-rollback/web:candidate img:1")
     );
 }
+
+/// V-741: the check right after the start puts a broken new image back and
+/// leaves a healthy one and the record alone.
+#[test]
+fn right_after_the_start_only_a_broken_new_image_goes_back() {
+    for (state, back) in [
+        ("running|Up 5 seconds (healthy)", false),
+        ("exited|Exited (1) now", true),
+    ] {
+        let rig = Rig::new();
+        pending(&rig, NOW - 3600);
+        let r = &rig.bench.runner;
+        answer(r, "docker ps --format {{.Names}}", 0, "web\n");
+        answer(
+            r,
+            INSPECT,
+            0,
+            &format!("/web|img:1|{}|{FILE}|web|proj\n", new()),
+        );
+        answer(r, "docker tag axiom-rollback/web:candidate img:1", 0, "");
+        answer(r, PS_ALL, 0, &format!("web|{state}|{FILE}\n"));
+        let env = rig.env(rig.bench.runner.as_ref());
+        containers::judge_start(&env, NOW, &|_| {}, &[FILE.to_owned()]);
+        assert_eq!(
+            rig.calls()
+                .iter()
+                .any(|c| c == "docker tag axiom-rollback/web:candidate img:1"),
+            back,
+            "{state}"
+        );
+        assert!(rig.bench.paths.image_pending_file().exists());
+    }
+}
