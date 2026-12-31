@@ -315,6 +315,8 @@ pub fn synced_for(
         .iter()
         .filter(|s| s.kind == kind && s.belongs_to(roles) && !table.contains_key(s.key))
         .filter(|s| !existing.is_some_and(|text| has_commented(text, s.key)))
+        // Accepted in an old file, never written again (V-738).
+        .filter(|s| s.key != "NIGHTLY_LATEST_START")
         .map(|s| s.key)
         .collect();
     let mut block = String::new();

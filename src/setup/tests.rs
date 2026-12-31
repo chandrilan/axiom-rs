@@ -510,3 +510,11 @@ fn sync_adds_yes_no_settings_as_commented_lines() {
     let table: toml::Table = on.parse().unwrap();
     assert_eq!(table["AIO_OWN_BACKUP"].as_bool(), Some(true));
 }
+
+#[test]
+fn a_setting_without_effect_is_not_written_again() {
+    // V-738: deleted by the operator, it must stay away.
+    let (text, added) = synced(Kind::Local, Some("")).unwrap();
+    assert!(!text.contains("NIGHTLY_LATEST_START"), "{text}");
+    assert!(added.iter().any(|k| k == "NIGHTLY_LATEST_RESTART"));
+}

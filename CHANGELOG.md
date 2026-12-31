@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+- **Setup:** a deleted `NIGHTLY_LATEST_START` is not added again. (V-738)
+
 ## 0.60.1 (2026-12-31)
 
 ### Before the update
