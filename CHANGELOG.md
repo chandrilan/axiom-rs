@@ -2,20 +2,6 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
-## 0.56.0 (2026-12-31)
-
-### Before the update
-
-- Nothing to do.
-
-### New
-
-- **Cockpit:** in the log of "Traffic", older requests load by themselves when scrolling up, and after a jump to a date newer ones when scrolling down; no button (V-711).
-
-### Changed
-
-- **Cockpit:** the three folded tables of "Traffic" are one, "Volume", with a choice of the view (V-698).
-
 ## 0.55.0 (2026-12-31)
 
 ### Before the update
@@ -26,6 +12,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 - **Cockpit:** under "Network", "Details": a chart of what has added up in the time shown, received and sent (V-713).
 - **Cockpit:** "Security" shows the city of an address, read on the server from the database of CrowdSec; no address is sent to anybody (V-707).
+- **Cockpit:** in the log of "Traffic", older requests load by themselves when scrolling up, and after a jump to a date newer ones when scrolling down; no button (V-711).
 
 ### Changed
 
@@ -34,6 +21,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Cockpit:** an action that needs a fresh unlock leads straight to it and runs when you are back, without a second click (V-705).
 - **Cockpit:** "Security" shows one dense table of everything blocked or noticed, by CrowdSec, the login service and Nextcloud: blocked first, with origin, reason, requests, times and the button to unblock; a tap on an address shows what it asked (V-703, V-706).
 - **Cockpit:** what a container exchanged with the outside is no longer counted; the counting table is made anew (V-702).
+- **Cockpit:** the three folded tables of "Traffic" are one, "Volume", with a choice of the view (V-698).
 
 ### Fixed
 
