@@ -2,6 +2,24 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.56.0 (2026-12-31)
+
+### Before the update
+
+- Nothing to do.
+
+### Changed
+
+- **Cockpit:** after a restart the overview shows the night before it and which services are not running yet, until you close it (V-714).
+- **Cockpit:** in the night view a phase that repeats is one line, and only the step that failed is marked, with its status (V-716).
+
+### Fixed
+
+- **Night:** a planned restart no longer ends as a failed night with false findings and an undeliverable forecast: a night that restarts leaves out its measurements, forecast and health checks, and a run that is being stopped reports nothing (V-715).
+- **Cockpit:** "failed" of the last night was not translated (V-717).
+- **Storage:** no warning about "nofail" for subvolumes of the system's own file system (V-718).
+- **Messages:** a failed mailer is named with its status, not with `Some(1)` (V-719).
+
 ## 0.55.0 (2026-12-31)
 
 ### Before the update

@@ -353,8 +353,9 @@ const paint = () => {
 };
 const headline = () => {
   const down = N.filter(n => n.containers && !n.inner && stateNow(n) !== 'up'), all = N.filter(n => n.containers && !n.inner).length, open = problems().length, stale = !D.backup || D.at - D.backup > 172800;
+  AX.missing = down.map(n => nice(n.id));
   $('headline').textContent = D.map.problem ? tr('Docker gives no answer') : AX.halting ? tr('The machine is restarting') : down.length ? down.length === 1 ? tr`${nice(down[0].id)} needs a look` : tr`${down.map(n => nice(n.id)).slice(0, 3).join(', ')} need a look` : stale ? (D.backup ? tr`The last backup is ${long(D.at - D.backup)} old` : tr('No backup is known yet')) : open ? open === 1 ? tr('Everything runs, one thing is open') : tr`Everything runs, ${open} things are open` : D.restart ? tr('Everything runs. A restart is waiting.') : tr('Everything runs. Nothing needs you.');
-  $('subline').textContent = [D.map.problem, D.night && tr`The last night ended at ${clock(D.night.at || 0)}: ${D.night.status === 'ok' ? tr('good') : D.night.status}.`, D.restart && tr('An update becomes active with the next restart.')].filter(Boolean).join(' ');
+  $('subline').textContent = [D.map.problem, D.night && tr`The last night ended at ${clock(D.night.at || 0)}: ${tr(D.night.status === 'ok' ? 'good' : D.night.status)}.`, D.restart && tr('An update becomes active with the next restart.')].filter(Boolean).join(' ');
   const now = Object.fromEntries(D.measured.now);
   put('facts', [[tr`${all - down.length} of ${all}`, 'services up'], D.backup && [long(D.at - D.backup), 'since the last backup'], D.copy.at && [long(D.at - D.copy.at), 'since the second copy'], D.boot && [long(D.at - D.boot), 'since the last start'], now.cpu !== undefined && [Math.round(now.cpu) + ' %', 'processor']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
   // V-325: an open finding can be muted until it changes.
@@ -625,7 +626,8 @@ const offline = step => {
   return from !== undefined && to > from ? [from, to] : null;
 };
 // The phases between two moments, each until the next one.
-const phasesIn = (from, to) => { const l = (D.phases || []).filter(x => x[0] >= from && x[0] <= to); return l.map((x, i) => ({ name: PHASES[x[1]], start: x[0], end: l[i + 1]?.[0] ?? to })).filter(x => x.name && x.end > x.start) };
+// The same phase again and again (one per service) is one line (V-716).
+const phasesIn = (from, to) => { const l = (D.phases || []).filter(x => x[0] >= from && x[0] <= to).filter((x, i, all) => !i || all[i - 1][1] !== x[1]); return l.map((x, i) => ({ name: PHASES[x[1]], start: x[0], end: l[i + 1]?.[0] ?? to })).filter(x => x.name && x.end > x.start) };
 const partsOf = step => split({ name: step.name, a: step.start, b: step.end, code: step.status }, D.phases || []).map(p => ({ name: p.name, status: p.code ?? step.status, start: p.a, end: p.b }));
 // The bars of one step, each with its phases.
 const rowsOf = step => partsOf(step).map(x => {
@@ -684,7 +686,7 @@ const durations = () => {
 const openRows = new Set();
 const bars = () => {
   const t = Math.max(1, night.until - night.start);
-  const line = (x, of, part) => h(part ? 'div' : 'span', { class: 'nr' + (part ? ' part' : ''), title: `${clock(x.start)} – ${clock(x.end)}, ${long(x.end - x.start)}` }, h('span', {}, part ? tr(x.name) : stepName(x)), h('span', { class: 'track' }, h('i', { class: of.status ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, of.status ? 'failed' : long(x.end - x.start)));
+  const line = (x, of, part) => h(part ? 'div' : 'span', { class: 'nr' + (part ? ' part' : ''), title: `${clock(x.start)} – ${clock(x.end)}, ${long(x.end - x.start)}` }, h('span', {}, part ? tr(x.name) : stepName(x)), h('span', { class: 'track' }, h('i', { class: of.status && !part ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, of.status && !part ? tr`failed (status ${of.status})` : long(x.end - x.start)));
   put('nrows', night.parts.map(x => !x.subs?.length ? h('div', {}, line(x, x)) : h('details', { open: openRows.has(x.name), on: { toggle: e => e.target.open ? openRows.add(x.name) : openRows.delete(x.name) } }, h('summary', { 'data-k': 'n:' + x.name }, line(x, x)), x.subs.map(p => line(p, x, true)))));
 };
 // ---- storage, machine, values

@@ -115,9 +115,21 @@ const rest = (j, steps) => {
   return sum(steps, x => x.b ? 0 : x.a ? Math.max(0, (x.usual || 0) - (now() - x.a)) : x.usual || 0);
 };
 const run = () => {
-  const j = big(), e = j ? null : ended(), F = S?.fetch, box = $('run'), show = j || e || F;
+  const j = big(), e = j ? null : ended(), F = S?.fetch, box = $('run');
+  // V-714: after a restart, how it went and what is still coming.
+  const boot = D()?.boot, back = !j && !e && boot && now() - boot < 1800 && seen !== 'boot' + boot, show = j || e || F || back;
   box.hidden = !show; document.getElementById('live').classList.toggle('busy', !!j); if (!show) { if (lines === $('runout')) deaf(); return }
   const job = j || e;
+  $('runmore').hidden = !job;
+  if (back) {
+    const missing = AX.missing || [], last = D().nights.reduce((a, n) => !a || n[3] > a[3] ? n : a, null);
+    const night = last && boot - last[4] < 3600 ? D().nights.filter(n => n[0] === last[0]).map(([, name, code, a, b]) => [name, a, b, code]) : [];
+    text('runh', tr(missing.length ? 'Coming back after the restart' : 'Back after the restart'));
+    text('runs', [tr`Restarted at ${clock(boot)}`, night.length ? tr('The night before it:') : ''].filter(Boolean).join('. '));
+    put('runsteps', night.length ? stepsOf({ name: 'nightly', steps: night }).map(x => h('li', { class: x.code ? 'bad' : 'done' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, h('i', { css: { left: 0, width: '100%' } })), h('span', {}, x.code ? tr('failed') : x.a && x.b ? span(x.b - x.a) : ''), h('small', {}, ''))) : []);
+    put('runfacts'); text('runaway', missing.length ? tr`Not running yet: ${missing.join(', ')}.` : tr('Every service runs.'));
+    $('runclose').hidden = false; $('runclose').dataset.seen = 'boot' + boot;
+  }
   if (job) {
     const steps = stepsOf(job), left = j ? rest(j, steps) : null, bad = steps.filter(x => x.code);
     text('runh', j ? tr(TITLE[j.name] || '{0} is running').replace('{0}', j.name) : tr(e.code ? '{0} has failed' : '{0} is through').replace('{0}', tr(e.name === 'nightly' ? 'The night' : e.name)));
@@ -131,7 +143,7 @@ const run = () => {
     $('runclose').hidden = !!j; $('runclose').dataset.seen = job.name + job.start;
     $('runout').hidden = !$('runmore').open; if (AX.ui.view() === 'live' && $('runmore').open) listen(job.name, $('runout'));
   }
-  $('runjob').hidden = !job; $('fetch').hidden = !F;
+  $('runjob').hidden = !job && !back; $('fetch').hidden = !F;
   if (F) {
     const [since, read, all] = F, r = rate(3), left = all && r > 1000 ? Math.max(0, all - read) / r : null, p = all ? Math.min(1, read / all) : null;
     text('fetchh', tr('The Pi is fetching the backup')); $('fetchbar').hidden = p === null; $('fetchbar').firstChild.style.setProperty('width', (p || 0) * 100 + '%');

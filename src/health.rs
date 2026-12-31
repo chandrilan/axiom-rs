@@ -116,6 +116,9 @@ impl<'a> Run<'a> {
 
     /// One finding of this run: deduplication, escalation, archive, alert.
     pub(crate) fn report(&mut self, key: &str, severity: Severity, detail: &str) {
+        if stopping() {
+            return;
+        }
         let now = self.env.now;
         self.seen.insert(key.to_owned());
         let detail: String = detail
@@ -184,9 +187,19 @@ impl<'a> Run<'a> {
     }
 
     fn finish(self) -> u32 {
+        // A run that is being stopped knows nothing about the server.
+        if stopping() {
+            return self.alerts;
+        }
         self.store.save(&self.env.paths.health_state());
         self.alerts
     }
+}
+
+/// Whether a stop request is pending: programs are refused then, and what
+/// could not be asked is no finding (V-715).
+fn stopping() -> bool {
+    crate::signals::pending().is_some() && !crate::signals::cleaning_up()
 }
 
 /// The domain a key belongs to; SMART findings belong to one disk.

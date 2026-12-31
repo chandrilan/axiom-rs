@@ -292,7 +292,7 @@ pub struct Nightly<'a> {
     /// Seconds since the epoch, read again each time.
     pub clock: &'a dyn Fn() -> i64,
     /// After the result is recorded: measurements, storage forecast, health
-    /// checks (best effort, never delays a step).
+    /// checks (best effort, never delays a step); not before a restart.
     pub after: &'a dyn Fn(),
 }
 
@@ -809,8 +809,11 @@ impl Nightly<'_> {
                 ("n", json!(results.len())),
             ],
         );
-        // Last, so that the archive never delays a step.
-        (self.after)();
+        // Last, so that the archive never delays a step. Not while the machine
+        // goes down: what could not be asked then would be no truth (V-715).
+        if status != Status::RebootPending {
+            (self.after)();
+        }
         self.logger
             .info(&format!("Nightly run finished: {}.", status.as_str()));
         Ok(status)
@@ -861,6 +864,14 @@ impl Nightly<'_> {
                     &reboot_env,
                     def.limit,
                 );
+                // The restart it asked for stopped the step itself.
+                if let Some(last) = results.last_mut()
+                    && last.status == 128 + signal_hook::consts::SIGTERM
+                    && self.reboot_requested(reboot_from)
+                {
+                    self.logger.info("The restart ended the step: done.");
+                    last.status = 0;
+                }
                 continue;
             }
             self.step(

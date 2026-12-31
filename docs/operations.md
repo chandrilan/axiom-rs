@@ -394,6 +394,8 @@ Known, not solved, and accepted for now.
 
 ## Common problems
 
+- **After the planned restart the night shows "reboot failed with exit status 143", and `smartctl` or the kernel log are called missing:** up to 0.55.0 the night went on checking while the machine went down. `sudo axiom health run` clears the findings.
+
 Every message about an error names its evidence file (`evidence/…`) and the incident (`incident-…`) in the state directory at the end; the incident names the evidence and the state of the machine at that time (load, free memory, uptime). If a message reached nobody, AXIOM sends it again at the next run.
 
 **Night, services and recovery**

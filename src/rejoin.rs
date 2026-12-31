@@ -107,8 +107,16 @@ fn mount_fstab(env: &Env<'_>, target: &str, wait: Duration, sleep: &dyn Fn(Durat
 }
 
 /// The Btrfs mount points of `/etc/fstab` and their options.
-fn fstab_btrfs(env: &Env<'_>) -> Result<Vec<(String, String)>> {
-    let args = ["-n", "--fstab", "-t", "btrfs", "-o", "TARGET,OPTIONS"];
+/// Target, options and source of each.
+fn fstab_btrfs(env: &Env<'_>) -> Result<Vec<(String, String, String)>> {
+    let args = [
+        "-n",
+        "--fstab",
+        "-t",
+        "btrfs",
+        "-o",
+        "TARGET,OPTIONS,SOURCE",
+    ];
     let out = env
         .runner
         .run(&Command::new("findmnt", &args, Duration::from_mins(1)))?;
@@ -117,8 +125,10 @@ fn fstab_btrfs(env: &Env<'_>) -> Result<Vec<(String, String)>> {
         .stdout
         .lines()
         .filter_map(|line| {
-            let (target, options) = line.trim().split_once(char::is_whitespace)?;
-            Some((target.to_owned(), options.trim().to_owned()))
+            let mut part = line.split_whitespace();
+            let (target, options) = (part.next()?, part.next()?);
+            let source = part.next().unwrap_or_default();
+            Some((target.to_owned(), options.to_owned(), source.to_owned()))
         })
         .collect())
 }
@@ -131,12 +141,15 @@ fn fstab_btrfs(env: &Env<'_>) -> Result<Vec<(String, String)>> {
 /// `/etc/fstab` cannot be read.
 pub fn mount_missing(env: &Env<'_>, sleep: &dyn Fn(Duration)) -> Result<bool> {
     let (mut all, mut late) = (true, false);
-    for (target, options) in fstab_btrfs(env)? {
+    let found = fstab_btrfs(env)?;
+    // A subvolume of the system's own Btrfs is there whenever `/` is (V-718).
+    let system = found.iter().find(|f| f.0 == "/").map(|f| f.2.clone());
+    for (target, options, source) in found {
         let listed = |name: &str| options.split(',').any(|o| o == name);
         if target == "/" || !target.starts_with('/') || listed("noauto") {
             continue;
         }
-        if !listed("nofail") {
+        if !listed("nofail") && system.as_ref() != Some(&source) {
             env.logger.warn(&format!(
                 "{target} has no \"nofail\" in /etc/fstab: with a disk missing the boot would stop before AXIOM can mount it."
             ));
@@ -567,8 +580,8 @@ impl Rejoin<'_> {
         };
         let mounted = fstab_btrfs(self.env).is_ok_and(|all| {
             all.iter()
-                .filter(|(t, o)| t.starts_with('/') && !o.split(',').any(|o| o == "noauto"))
-                .all(|(t, _)| {
+                .filter(|(t, o, _)| t.starts_with('/') && !o.split(',').any(|o| o == "noauto"))
+                .all(|(t, _, _)| {
                     t == "/"
                         || self.run_program("mountpoint", &["-q", "--", t], Duration::from_mins(1))
                 })

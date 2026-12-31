@@ -638,6 +638,20 @@ fn reboot_step_writing_a_marker(
     }
 }
 
+/// V-715, the night of 2026-12-31: "Nightly step 'reboot' failed with exit
+/// status 143", one second after "Requested: reboot (kernel)".
+#[test]
+fn a_reboot_step_that_its_own_restart_stops_is_done() {
+    let rig = rig(|_, _| 0);
+    let steps = reboot_step_writing_a_marker(&rig, &[], 143);
+    let nightly = Nightly {
+        steps: &steps,
+        ..rig.nightly(false)
+    };
+    assert_eq!(nightly.run().unwrap(), Status::RebootPending);
+    assert!(rig.bench.notify.sent().iter().all(|m| !m.0.is_alert()));
+}
+
 #[test]
 fn every_step_but_the_backup_has_a_ceiling_and_the_ceiling_is_handed_to_the_step() {
     // V-195: a step that hangs must not hold the night for days.

@@ -1059,8 +1059,12 @@ impl<'a> Notifier<'a> {
         match self.runner.run(&command) {
             Ok(output) if output.success() => true,
             Ok(output) => {
-                self.logger
-                    .warn(&format!("The mailer failed (status {:?}).", output.code()));
+                self.logger.warn(&format!(
+                    "The mailer failed (status {}).",
+                    output
+                        .code()
+                        .map_or_else(|| "unknown".to_owned(), |c| c.to_string())
+                ));
                 false
             }
             Err(err) => {
