@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.60.0 (2026-12-31)
+
+### Before the update
+- Nothing to do. `NIGHTLY_LATEST_START`, if set, has no effect any more.
+
 ### Changed
 - **Schedule:** `axiom schedule` says which jobs run beside maintenance, wait for it or keep it out; a job that waits for more than a day is reported. `NIGHTLY_LATEST_START` has no effect any more, `NIGHTLY_LATEST_RESTART` takes its place. (V-738)
 - **Nightly:** a scheduled night that is still at work after 06:00 (`NIGHTLY_LATEST_RESTART`) begins no apt updates and no reboot; they wait for the next night and an alert says so. (V-740)
