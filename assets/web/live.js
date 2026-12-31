@@ -9,8 +9,8 @@ const MOST = 1000, CONTAINERS = 8;
 // Older requests come from the search over all ever kept (V-551); at most so
 // many lines are held. `waiting` are the new ones while someone reads above.
 const HELD = 5000;
-let waiting = [], older = { busy: false, done: false, next: null, to: null, filter: '' }, past = false;
-const forget = () => { older = { busy: false, done: false, next: null, to: null, filter: '' } };
+let waiting = [], older = { busy: false, done: false, next: null, to: null, filter: '' }, past = false, newer = { busy: false, done: false };
+const forget = () => { older = { busy: false, done: false, next: null, to: null, filter: '' }; newer = { busy: false, done: false } };
 // What the four groups of HTTP status codes mean, at the pointer.
 const MEANING = { 2: '2xx: worked, for example 200 OK', 3: '3xx: sent elsewhere or unchanged, for example 302 to the login, 304 unchanged', 4: '4xx: refused or not found, for example 401 not logged in, 403 forbidden, 404 not there', 5: '5xx: the service failed, for example 502 not reachable, 503 not available just now' };
 let mode = 'access', source = null, asked = '', paused = false, missed = 0;
@@ -53,8 +53,8 @@ const entry = ([time, name, line]) => h('div', { class: 'lvline', css: { '--s': 
 
 const state = () => {
   $('lvpause').textContent = past ? tr('Back to now') : missed ? tr`Resume (${missed} new)` : paused ? tr('Resume') : tr('Pause');
-  $('lvatbox').hidden = $('lvolder').hidden = mode !== 'access';
-  const empty = mode === 'access' ? (older.busy ? tr('Looking') : requests.some(fits) ? (older.done ? tr('There is nothing older.') : '') : tr(older.done ? 'No request fits.' : 'No request yet.')) : !picked.size ? tr`Choose up to ${CONTAINERS} containers.` : merged().length ? '' : tr('One moment.');
+  $('lvatbox').hidden = mode !== 'access';
+  const empty = mode === 'access' ? (older.busy || newer.busy ? tr('Looking') : past && newer.done ? tr('There is nothing newer.') : requests.some(fits) ? (older.done ? tr('There is nothing older.') : '') : tr(older.done ? 'No request fits.' : 'No request yet.')) : !picked.size ? tr`Choose up to ${CONTAINERS} containers.` : merged().length ? '' : tr('One moment.');
   $('lvnote').textContent = empty;
 };
 // Everything anew, after a choice or a pause.
@@ -84,24 +84,54 @@ const resume = () => {
   if (requests.length > MOST) { requests = requests.slice(-MOST); forget() }
   paint();
 };
+// What the search is asked for: the words that all must fit.
+const words_ = () => [find, services.size === 1 && !find && 'service:' + [...services][0].toLowerCase(), classes.size === 1 && !find && 'status:' + [...classes][0]].filter(Boolean).join(' ');
+const search = async q => { const r = await fetch('/gate/live/search?' + q, { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw 0; return r.json() };
+// Lines of one second that are shown already are not taken twice.
+const shownAt = time => { const have = new Map(); for (const r of requests) if (r[1] === time) { const k = `${r[4]} ${r[7]} ${r[8]}`; have.set(k, (have.get(k) || 0) + 1) } return have };
+const fresh = (rows, time, have) => rows.filter(x => { const k = `${x[3]} ${x[6]} ${x[7]}`; if (x[0] !== time || !have.get(k)) return true; have.set(k, have.get(k) - 1); return false }).map(x => [null, ...x]).filter(fits);
+// The requests after the last one shown (V-711): a piece of time, wider where
+// nothing happened and narrower where too much did. The search gives the
+// newest first, so a piece is read whole.
+const later = async () => {
+  if (mode !== 'access' || !past || newer.busy || !asked || Date.now() - (newer.none || 0) < 5000) return;
+  const mine = newer; mine.busy = true; state();
+  const from = requests.at(-1)?.[1] ?? past, now = Math.floor(Date.now() / 1000), have = shownAt(from);
+  let span = 1800, found = [], end = from;
+  try {
+    for (let tries = 0; tries < 16 && !found.length && end < now; tries++) {
+      end = Math.min(now, from + span);
+      const q = new URLSearchParams({ q: words_(), from, to: end }), rows = [];
+      let next = null, pages = 0;
+      do {
+        if (next) { q.set('day', next[0]); if (next[1] === null) q.delete('at'); else q.set('at', next[1]) }
+        const A = await search(q); rows.push(...A.rows); next = A.next;
+      } while (next && ++pages < 10);
+      if (next && span > 10) { span = Math.ceil(span / 4); end = from; continue }
+      found = fresh(rows.reverse(), from, have); span *= 4;
+    }
+  } catch { mine.busy = false; $('lvnote').textContent = tr('No answer. The second lock has to be open.'); return }
+  mine.busy = false; if (mine !== newer) return;
+  mine.done = !found.length; mine.none = found.length ? 0 : Date.now();
+  requests.push(...found); box().append(...found.map(request));
+  if (requests.length > HELD) {
+    requests = requests.slice(-HELD); forget(); older.to = requests[0][1];
+    while (box().childElementCount > HELD) box().firstChild.remove();
+  }
+  state();
+};
 // The requests before the first one shown, as far as they fit the filters.
 const more = async () => {
   if (mode !== 'access' || older.busy || older.done || requests.length >= HELD || !asked) return;
   const mine = older; mine.busy = true; state();
   mine.to ??= requests[0]?.[1] ?? Math.floor(Date.now() / 1000);
-  const q = new URLSearchParams({ q: [find, services.size === 1 && !find && 'service:' + [...services][0].toLowerCase(), classes.size === 1 && !find && 'status:' + [...classes][0]].filter(Boolean).join(' '), to: mine.to });
-  // Lines of the first second that are shown already are not taken twice.
-  const have = new Map(); for (const r of requests) if (r[1] === mine.to) { const k = `${r[4]} ${r[7]} ${r[8]}`; have.set(k, (have.get(k) || 0) + 1) }
-  const found = [];
+  const q = new URLSearchParams({ q: words_(), to: mine.to }), have = shownAt(mine.to);
+  let found = [];
   try {
     for (let i = 0; i < 6 && !found.length && !mine.done; i++) {
       if (mine.next) { q.set('day', mine.next[0]); if (mine.next[1] === null) q.delete('at'); else q.set('at', mine.next[1]) }
-      const r = await fetch('/gate/live/search?' + q, { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw 0;
-      const A = await r.json(); mine.next = A.next; mine.done = !A.next;
-      for (const x of A.rows) {
-        const k = `${x[3]} ${x[6]} ${x[7]}`; if (x[0] === mine.to && have.get(k)) { have.set(k, have.get(k) - 1); continue }
-        const row = [null, ...x]; if (fits(row)) found.unshift(row);
-      }
+      const A = await search(q); mine.next = A.next; mine.done = !A.next;
+      found = fresh(A.rows, mine.to, have).reverse();
     }
   } catch { mine.busy = false; $('lvnote').textContent = tr('No answer. The second lock has to be open.'); return }
   mine.busy = false; if (mine !== older) return;
@@ -116,6 +146,7 @@ const more = async () => {
 const refilter = () => {
   if (older.to === null) return;
   requests = requests.filter(r => r[0] !== null); forget();
+  // After a jump every line came from the search: anew from that moment.
   if (past) { older.to = past; more() }
 };
 
@@ -209,16 +240,22 @@ $('lvmode').addEventListener('click', e => {
 });
 $('lvfind').addEventListener('input', e => { find = e.target.value.trim().toLowerCase(); repaint() });
 $('lvpause').addEventListener('click', () => { if (past || paused || missed) return resume(); paused = true; state() });
-$('lvolder').addEventListener('click', more);
-// From a chosen moment backwards.
+// From a chosen moment backwards, and forwards again.
 $('lvatbtn').onclick = () => { try { $('lvat').showPicker() } catch { $('lvat').focus() } };
 $('lvat').addEventListener('change', e => {
   const at = Math.floor(new Date(e.target.value).getTime() / 1000); if (!at) return resume();
-  past = at; requests = []; waiting = []; missed = 0; forget(); older.to = at; put('lvbox'); more();
+  past = at; requests = []; waiting = []; missed = 0; forget(); older.to = at; put('lvbox');
+  // What came before, then what followed: both sides to scroll to.
+  more().then(later);
 });
-// Back at the end the stream goes on; near the top the older ones come.
-$('lvbox').addEventListener('scroll', () => {
+// Near the top the older ones come by themselves, at the end after a jump the
+// newer ones; back at the end of the present the stream goes on. The wheel and
+// the finger count too: at an edge nothing scrolls any more.
+const edges = () => {
   if (mode === 'containers') { if (!paused && missed && atEnd()) { missed = 0; paint() } return }
-  if (!paused && !past && missed && atEnd()) resume(); else if (box().scrollTop < 200 && box().scrollHeight > box().clientHeight) more();
-});
+  if (past && atEnd() && requests.length) later();
+  else if (!paused && !past && missed && atEnd()) return resume();
+  if (box().scrollTop < 200) more();
+};
+for (const on of ['scroll', 'wheel', 'touchend']) $('lvbox').addEventListener(on, edges, { passive: true });
 }

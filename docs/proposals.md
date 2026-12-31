@@ -21,8 +21,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-698 | Change | Web | On "Traffic" the three folded tables that 0.53.0 added (by service, per day and month, how busy the line was) become one fold "Volume" with a choice of the view. | Operator 2026-12-31 asked whether the pages are overloaded by now. The part about the two container charts is done; about the tables the operator is not sure yet. | open |
-| V-711 | Change | Web | On "Traffic", arrows that step back and forward in time, as "Resources" has them. | Operator 2026-12-31: easier to go back and forward there. Which parts of the page, and how far back, is to be agreed. | open |
 
 ## Rejected
 

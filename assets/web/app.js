@@ -491,6 +491,16 @@ const tail = () => {
   const rows = [...(AX.fresh || []).filter(later), ...T.tail].filter(r => (!hide || r[1] !== 'server') && AX.shows(r[5]) && (win === 'day' || r[0] > D.at - 3600) && (!F.src || r[1] === F.src) && (!F.v || r[4] === F.v) && (!F.s || r[5] === F.s || F.s === '*') && (!F.ip || r[3] === F.ip)).slice(0, 10);
   put('tail', rows.length ? rows.map(r => tech ? h('li', { class: 'exact', css: { '--s': VER[r[4]][1] } }, h('time', {}, new Date(r[0] * 1000).toLocaleTimeString('de-DE')), h('i'), h('span', {}, `${r[7]} ${r[6]}`, h('small', {}, [r[5], r[2] || r[3], r[1], r[9]].filter(Boolean).join(' · '))), h('small', {}, r[8] === null ? '–' : r[8] + ' ms')) : h('li', { css: { '--s': VER[r[4]][1] } }, h('time', {}, clock(r[0])), h('i'), h('span', { title: [r[3], r[9], r[6], r[7]].filter(Boolean).join(', ') }, `${r[2] || (['other', 'server', 'app'].includes(r[1]) && r[9] ? r[9] : tr({ server: 'The server', home: 'Someone at home', app: 'An app', browser: 'A browser', matrix: 'A Matrix server', bot: 'A bot', scanner: 'A scanner', other: 'Someone' }[r[1]] || 'A device of yours'))} ${said(r[6], r[5])}${r[4] === 'ok' ? '' : ' (' + (AX.lang === 'de' ? tr(VER[r[4]][0]) : VER[r[4]][0].toLowerCase()) + ')'}`), h('small', {}, r[8] === null ? 'open' : r[8] + ' ms'))) : h('li', {}, 'Nothing matches this choice.'));
 };
+// V-698: one fold "Volume" with a choice of what is counted.
+let amount = 'service';
+const AMOUNTS = [['service', 'By service', 'volwrap'], ['time', 'By day and month', 'movedwrap'], ['line', 'Use of the line', 'linewrap']];
+const amounts = () => {
+  const has = k => k !== 'line' || Object.keys(D.traffic?.line || {}).length;
+  if (!has(amount)) amount = 'service';
+  put('amview', AMOUNTS.filter(a => has(a[0])).map(([k, x]) => h('button', { 'data-amount': k, 'data-k': 'am:' + k, 'aria-pressed': String(amount === k) }, x)));
+  for (const [k, , id] of AMOUNTS) $(id).hidden = amount !== k;
+};
+document.getElementById('amview').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { amount = b.dataset.amount; amounts() } });
 // V-672: what the proxy took in and gave out, by service.
 let volDays = 0, volSide = '';
 const volumes = () => {
@@ -510,7 +520,6 @@ document.getElementById('volwrap').addEventListener('click', e => {
 // V-678: the minutes of each month by how busy the line was.
 const lineUse = () => {
   const months = Object.entries(D.traffic.line).sort((a, b) => b[0].localeCompare(a[0]));
-  $('linewrap').hidden = !months.length;
   put('linelist', months.slice(0, 24).map(([month, ways]) => ways.map((m, i) => { const all = m[0] + m[1] + m[2]; return all > 0 && h('tr', {}, h('td', {}, new Date(month + '-01T00:00:00Z').toLocaleDateString(loc === 'de-DE' ? loc : 'en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' })), h('td', {}, tr(i ? 'Sent out' : 'Received')), m.map(n => h('td', {}, fix(n / all * 100, 1) + ' %'))) })));
 };
 const traffic = () => {
@@ -531,6 +540,7 @@ const traffic = () => {
   put('svcs', ids.map(([id, n]) => { const f = seenBy.filter(x => x[2] === id), bad = sum(f.filter(x => x[1] === 'failed'), x => x[3]), v = Array(48).fill(0), q = T.times[id]; for (const x of T.halves) if (x[0] === id && x[1] < 48) v[x[1]] = x[2]; return h('tr', {}, h('td', {}, N.some(m => m.id === id) ? h('button', { 'data-go': id, 'data-k': 'g:' + id }, nice(id)) : id), h('td', {}, spark(v.slice(0, 47), 120, 30)), h('td', {}, num(n)), h('td', {}, q ? q[0] + ' ms' : ''), h('td', {}, q ? q[1] + ' ms' : ''), h('td', {}, `${num(bad)} (${fix(bad / n * 100, 1)} %)`), h('td', {}, size(sum(f, x => x[4])))) }));
   volumes();
   lineUse();
+  amounts();
   put('guests', T.guests.length ? T.guests.slice(0, 6).map(g => h('li', {}, h('span', {}, h('b', {}, g[0]), h('small', {}, tr`${num(g[1])} requests from ${stamp(g[2])} to ${stamp(g[3])}, ${num(g[5])} answered. Tried ${g[6].map(x => x.split(' ')[1]).join(', ')}.`)), h('button', { 'data-ip': g[0], 'data-k': 'i:' + g[0] }, 'Show'))) : h('li', {}, 'Nobody in the last 24 hours.'));
 };
 

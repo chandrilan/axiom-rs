@@ -2,6 +2,20 @@
 
 Every version has the same sections: "Before the update" (what to do), "New", "Changed" (behaves differently), "Fixed", "Docs", "Internal". An entry is one line: area, what changes, number of the proposal.
 
+## 0.56.0 (2026-12-31)
+
+### Before the update
+
+- Nothing to do.
+
+### New
+
+- **Cockpit:** in the log of "Traffic", older requests load by themselves when scrolling up, and after a jump to a date newer ones when scrolling down; no button (V-711).
+
+### Changed
+
+- **Cockpit:** the three folded tables of "Traffic" are one, "Volume", with a choice of the view (V-698).
+
 ## 0.55.0 (2026-12-31)
 
 ### Before the update
