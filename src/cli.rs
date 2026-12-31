@@ -131,7 +131,7 @@ pub fn run(
 /// defragmentation do that themselves, because they may ask for another one.
 fn settle_deferral(paths: &Paths, args: &[String], job: &str) {
     let asks_itself = args.first().is_some_and(|word| word == "script")
-        || args.starts_with(&["storage".to_owned(), "defrag".to_owned()]);
+        || matches!(args, [group, job, ..] if group == "storage" && (job == "defrag" || job == "tidy"));
     if !asks_itself {
         crate::defer::clear(paths, job);
     }
@@ -195,6 +195,20 @@ impl Write for Tee<'_> {
 mod tests {
     use super::dispatch::*;
     use super::*;
+
+    #[test]
+    fn a_storage_job_that_put_itself_off_keeps_its_note() {
+        // V-739: the tidy asks itself to be started again.
+        let dir = tempfile::tempdir().unwrap();
+        let paths = Paths::with_root(dir.path());
+        for (word, job) in [("defrag", "storage-defrag"), ("tidy", "storage-tidy")] {
+            assert!(crate::defer::mark(&paths, job, Some(job), true, 100));
+            settle_deferral(&paths, &["storage".to_owned(), word.to_owned()], job);
+            assert_eq!(crate::defer::pending(&paths, job), Some(100), "{job}");
+        }
+        settle_deferral(&paths, &["backup".to_owned()], "storage-tidy");
+        assert_eq!(crate::defer::pending(&paths, "storage-tidy"), None);
+    }
 
     #[test]
     fn debug_never_changes_which_command_runs() {

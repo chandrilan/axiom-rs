@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+- **Storage:** `storage tidy` that meets maintenance is started again afterwards instead of being lost for a week. (V-739)
+
 ### Internal
 - **CI:** the page check presses every button of every view once, in desktop and phone width, and fails on a script error or when what a button opened cannot be closed. (V-736)
 
