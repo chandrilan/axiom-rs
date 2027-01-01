@@ -217,3 +217,7 @@ The decisions in force and their reasons, by topic. Replaced and withdrawn decis
 
 - **Runs and concepts are written by hand** (`docs/runs.md`, `docs/concepts.md`), with Mermaid diagrams that GitHub draws; a change to the order of a run changes its section in the same commit.
 - **The command list is generated:** `docs/commands.md` comes from the help table, a test fails when it is out of date (`AXIOM_BLESS=1 cargo test --lib the_command_list` writes it).
+
+## Memory of containers and services (2027-01-01)
+
+Counted as the server's own: the memory charged to a group less its files kept in RAM and what the kernel can drop (`inactive_file`, `active_file`, `slab_reclaimable`). With Docker's way (only `inactive_file` taken off) the parts added up to more than the server uses. Values before this change are higher.

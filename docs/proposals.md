@@ -20,8 +20,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-770 | behaviour | Web | "What happened" says runs in plain words ("Off-site copy: ok") instead of the text of `axiom history show` ("offg st=ok"). | Check of the page 2027-01-01. The same wording as the command line is cryptic on the page; it needs one sentence per kind of event. | open |
-| V-771 | behaviour | Web | The map on a phone: every node keeps a readable name, or a node without room shows it on tap only, never cut off ("WordPress Alp…"). | Check of the page 2027-01-01: names are cut and some nodes have none at 390 px. | open |
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. Operator 2027-01-01: going back with the data and image of minutes before sounds sensible and should work cleanly, but needs tests and is not urgent. | later |
 
 ## Rejected

@@ -488,10 +488,8 @@ pub(super) fn containers<'a>(
             // Gone or moved: ask again the next time.
             groups.remove(&key);
         }
-        // Like Docker: file cache that can go at once does not count.
         if let Some(used) = number("memory.current") {
-            let idle = field("memory.stat", "inactive_file").unwrap_or(0);
-            values.push((format!("c.mem:{name}"), real(used.saturating_sub(idle))));
+            values.push((format!("c.mem:{name}"), real(held(&group, used))));
         }
         if let Some(swapped) = number("memory.swap.current") {
             values.push((format!("c.swap:{name}"), real(swapped)));
@@ -531,6 +529,20 @@ pub(super) fn containers<'a>(
         }
     }
     values
+}
+
+/// Of the memory charged to a group what it cannot give back, counted as for
+/// the server, where files kept in RAM and what the kernel can drop are free:
+/// else the parts add up to more than the whole.
+fn held(group: &Path, charged: u64) -> u64 {
+    let stat = text(&group.join("memory.stat"));
+    let free: u64 = stat
+        .lines()
+        .filter_map(|l| l.split_once(' '))
+        .filter(|(k, _)| matches!(*k, "inactive_file" | "active_file" | "slab_reclaimable"))
+        .filter_map(|(_, v)| v.trim().parse::<u64>().ok())
+        .sum();
+    charged.saturating_sub(free)
 }
 
 /// What the group read and wrote, if the system counts it.
@@ -615,8 +627,7 @@ pub(super) fn units(root: &Path, counters: &mut BTreeMap<String, u64>) -> Vec<(S
             *counters.entry(format!("u.cpu:{name}")).or_default() += used;
         }
         if let Ok(used) = text(&group.join("memory.current")).trim().parse::<u64>() {
-            let idle = field("memory.stat", "inactive_file").unwrap_or(0);
-            *memory.entry(format!("u.mem:{name}")).or_default() += used.saturating_sub(idle);
+            *memory.entry(format!("u.mem:{name}")).or_default() += held(&group, used);
         }
         if let Ok(swapped) = text(&group.join("memory.swap.current"))
             .trim()
@@ -919,7 +930,10 @@ mod tests {
             let dir = format!("sys/fs/cgroup/{group}");
             bench.write(&format!("{dir}/cpu.stat"), &format!("usage_usec {used}\n"));
             bench.write(&format!("{dir}/memory.current"), "3000\n");
-            bench.write(&format!("{dir}/memory.stat"), "inactive_file 1000\n");
+            bench.write(
+                &format!("{dir}/memory.stat"),
+                "inactive_file 600\nactive_file 300\nslab_reclaimable 100\n",
+            );
         };
         put("init.scope", 5);
         put("system.slice/containerd.service", 10);

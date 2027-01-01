@@ -253,6 +253,9 @@ pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
 /// The looks of the feed lie in files of so many seconds, and stay so long.
 const PART: i64 = 300;
 const FINE: i64 = 3900;
+/// They lie in memory and count against the limit of the feed: no more than
+/// this many bytes, the oldest go first.
+const FINE_BYTES: u64 = 12 << 20;
 /// Id of the group of each running container → its name, from the first
 /// process of each.
 fn groups(env: &Env<'_>, running: &BTreeMap<String, (u32, bool)>) -> BTreeMap<String, String> {
@@ -318,11 +321,7 @@ impl Sampler {
         writeln!(to, "{}", json!([env.now, seconds, look]))?;
         if new {
             to.set_permissions(fs::Permissions::from_mode(0o644))?;
-            for (start, old) in parts(folder) {
-                if start < env.now - FINE {
-                    let _ = fs::remove_file(old);
-                }
-            }
+            drop_old(folder, env.now, FINE_BYTES);
         }
         Ok(())
     }
@@ -342,6 +341,17 @@ fn parts(folder: &Path) -> Vec<(i64, std::path::PathBuf)> {
         .collect();
     found.sort();
     found
+}
+
+/// Removes the looks older than an hour, and the oldest beyond `most` bytes.
+fn drop_old(folder: &Path, now: i64, most: u64) {
+    let mut kept = 0;
+    for (start, file) in parts(folder).into_iter().rev() {
+        kept += fs::metadata(&file).map_or(0, |m| m.len());
+        if start < now - FINE || kept > most {
+            let _ = fs::remove_file(file);
+        }
+    }
 }
 
 /// The looks of the feed that make up the time from `from` to `to`, as a JSON
@@ -455,6 +465,19 @@ mod tests {
         assert_eq!(owner(&dir, cgroup, &BTreeMap::new()), "axiom-web");
         b.write("proc/9/cmdline", "axiom\0schedule\0tick\0");
         assert_eq!(owner(&dir, cgroup, &BTreeMap::new()), "axiom-tick");
+    }
+
+    #[test]
+    fn old_looks_and_those_beyond_the_limit_go() {
+        let b = Bench::new();
+        let folder = b.paths.run_dir().join("live");
+        fs::create_dir_all(&folder).unwrap();
+        for start in [1000, 9000, 9300] {
+            fs::write(folder.join(format!("procs-{start}")), "123456").unwrap();
+        }
+        drop_old(&folder, 9400, 8);
+        assert_eq!(parts(&folder).len(), 1);
+        assert!(folder.join("procs-9300").exists());
     }
 
     #[test]

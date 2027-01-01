@@ -138,10 +138,10 @@ let full_scale = kept('axiom-scale', ['full'], '') === 'full';
 const group_ = () => show === 'total' ? 'container' : show;
 // The kinds that are measured for each service of the host: no network.
 const HOSTED = ['cpu', 'mem', 'swap', 'io', 'psi'];
-// The colours run through the spectrum in the order of what takes the most
-// processor, the largest red: stacked, the areas form a gradient, and a name
+// By what takes the most processor each name gets a colour far from those
+// before it, light and dark by turns: neighbours are told apart, and a name
 // has the same colour in every chart and list.
-let hues = new Map();
+let hues = new Map(), ranks = new Map();
 // The moment whose containers are listed below a chart, as { id, t, follow },
 // and whether a narrow screen shows all of them (V-475). With `follow` the
 // list wanders with the mouse until a click holds it (V-486).
@@ -149,13 +149,13 @@ let held = null, every = false;
 const narrow = matchMedia('(max-width:640px)');
 const heldAt = v => { const i = held ? Math.round((held.t - v.start) / v.step) : -1; return i >= 0 && i < v.n ? i : null };
 const rank = v => {
-  hues = new Map();
+  hues = new Map(); ranks = new Map();
   for (const group of ['container', 'project', 'host']) {
     const list = users(v, 'cpu', group);
-    list.forEach((x, i) => { if (!hues.has(x.name)) hues.set(x.name, Math.round(320 * i / Math.max(1, list.length - 1))) });
+    list.forEach((x, i) => { if (!hues.has(x.name)) { hues.set(x.name, Math.round(i * 137.5) % 360); ranks.set(x.name, i) } });
   }
 };
-const colour = name => `hsl(${hues.get(name) ?? [...name].reduce((a, c) => a + c.charCodeAt(0), 0) * 47 % 320} 68% 56%)`;
+const colour = name => `hsl(${hues.get(name) ?? [...name].reduce((a, c) => a + c.charCodeAt(0), 0) * 47 % 360} 70% ${(ranks.get(name) ?? 0) % 2 ? 42 : 60}%)`;
 
 // Looking back (V-552): where the window of these ranges begins, null for the
 // present one; its length and step in seconds.
@@ -382,8 +382,8 @@ const section = (v, i) => ({ from: Math.round(v.start + i * v.step), long: v.ste
 const PROCS = { cpu: 0, mem: 1, swap: 2, disk: 3 };
 // Whether the rows at 0.0 % are unfolded.
 let idleOpen = false;
-// Rows of a list that are opened or shut against the rule: the five largest
-// are open.
+// Rows of a list that are opened or shut against the rule: open are those of
+// the three largest of which a program takes enough to be worth a look.
 const turned = new Set();
 // The files with the programs: of each hour its minutes, kept 7 days, and of
 // each day its sums, kept for good.
@@ -532,7 +532,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const total = sum(split, x => middle(x.line) || 0), small = split.filter(x => (middle(x.line) || 0) < total * .02 && !(q && fits(x.name, mode)));
     const rest = small.length > 1 ? small : [];
     if (rest.length) stack(added_(rest), 'var(--gone2)', tr('Rest'), '', q);
-    for (const x of split.filter(x => !rest.includes(x)).sort((a, b) => hues.get(b.name) - hues.get(a.name))) stack(x.line, colour(x.name), label(x.name, mode), '', !fits(x.name, mode));
+    for (const x of split.filter(x => !rest.includes(x)).sort((a, b) => (ranks.get(b.name) ?? 0) - (ranks.get(a.name) ?? 0))) stack(x.line, colour(x.name), label(x.name, mode), '', !fits(x.name, mode));
     // V-770: the containers lie on top of the services and may leave the
     // picture: the scale is that of the host.
     if (mode === 'host' && others.length) {
@@ -581,17 +581,13 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
   const legend = !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
-  // Of a stack the five largest of the view are named, each with its value; the
-  // grey parts and the rest are in the list of a moment.
-  const largest = areas.filter(a => !a.dim && !a.other && a.title !== tr('Rest')).sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0)).slice(0, 5), of_largest = [];
-  const named = largest.length > 0 && h('p', { class: 'legend' }, largest.map(a => { const value = h('em', {}); of_largest.push(value); return h('span', {}, h('i', { css: { background: a.col } }), document.createTextNode(a.title), value) }));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   // On a narrow screen nothing floats over the chart: the list below is all.
   const tip = areas.length > 0 && !narrow.matches && h('div', { class: 'rtip', hidden: true });
   const listed = listable && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Enlarge'), 'aria-label': tr('Enlarge') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : mode === 'host' ? HELP_HOST : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : mode === 'host' ? HELP_HOST : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -657,7 +653,6 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const all = [...shown.map(l => v.avg[l[0]]), ...areas.map(a => a.line), ...(overlay ? [overlay[0]] : [])];
       const text = x => x === null || x === undefined ? '–' : unit(x);
       values.forEach((e, n) => { e.textContent = text(value(all[n])) });
-      of_largest.forEach((e, n) => { e.textContent = text(value(largest[n].line)) });
       // Without a legend the top of the areas is the sum.
       const whole = areas.length ? value(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null)) : null;
       // A sum of its own beside the title, where there is no legend for it.
@@ -695,19 +690,25 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const belongs = name => name === 'kernel' ? u => u === '' : mode === 'project' ? u => boxed.has(u) && (near.projects[u] || u) === name : u => u === name;
     // The programs of a name; what they do not add up to stands below them.
     const below = x => {
-      const own_ = belongs(x.name), found = notes.list.filter(f => own_(f.unit)).map(f => ({ ...f, value: f.means[column] / per })).filter(f => f.value > 0).sort((a, b) => b.value - a.value);
-      const left = x.value - sum(found, f => f.value), most = found[0]?.value || 1;
+      const own_ = belongs(x.name), each = notes.list.filter(f => own_(f.unit)).map(f => ({ ...f, value: f.means[column] / per })).filter(f => f.value > 0).sort((a, b) => b.value - a.value);
+      // The small ones are one line, unless nothing else is there.
+      const big = each.filter(f => f.value >= least), found = big.length ? big : each.slice(0, 5), small = each.slice(found.length);
+      const left = x.value - sum(each, f => f.value), most = found[0]?.value || 1;
       const line = (name, small, value, share) => h('li', {}, h('span', {}, document.createTextNode(name), small && h('small', { class: 'dim' }, document.createTextNode(small))), h('em', {}, unit(value)), share !== null && h('i', { css: { '--w': share + '%', '--c': x.col } }));
       return h('ul', { class: 'procs' }, found.map(f => line(f.path, [f.count > 1 && `× ${f.count}`, notes.day && tr`peak ${unit(f.most[column] / per)}`].filter(Boolean).join(' · '), f.value, f.value / most * 100)),
-        notes.list.length > 0 && left > x.value * .05 && line(tr(id === 'cpu' ? 'Short-lived processes' : id === 'mem' ? 'Shared memory and file cache' : 'Not assigned to a program'), '', left, null),
+        small.length > 0 && line(tr`${small.length} more`, '', sum(small, f => f.value), null),
+        notes.list.length > 0 && left > x.value * .05 && line(tr(id === 'cpu' ? 'Short-lived processes' : id === 'mem' ? 'Shared memory and kernel' : 'Not assigned to a program'), '', left, null),
         !notes.list.length && h('li', { class: 'dim' }, tr('No programs were noted for this time.')));
     };
+    // Below so much a program is not worth a line of its own.
+    const least = id === 'cpu' ? .5 : id === 'disk' ? 1024 : 20 * 1048576;
+    const worth = x => { const own_ = belongs(x.name); return notes.list.some(f => own_(f.unit) && f.means[column] / per >= least) };
     const pick_ = name => { show = name === 'host' ? 'host' : 'container'; keep('axiom-show', show); chosen = ''; turned.clear(); paint() };
     const li = (x, n) => {
       const inside = [h('i', x.col ? { css: { background: x.col } } : {}), h('span', {}, document.createTextNode(x.title)), h('em', {}, unit(x.value))];
       if (!all) return h('li', {}, inside);
       const view = x.name === 'host' || x.name === 'containers', has = !view && !x.plain && notes;
-      const open = !!has && (turned.has(x.name) ? n >= 5 : n < 5);
+      const usual = !!has && n < 3 && worth(x), open = !!has && (turned.has(x.name) ? !usual : usual);
       const tap = view ? () => pick_(x.name) : has ? () => { turned.has(x.name) ? turned.delete(x.name) : turned.add(x.name); point(cursor, true) } : null;
       const bar = h('b', { css: { '--w': Math.max(0, x.value) / top * 100 + '%', '--c': x.col || 'var(--gone)' } });
       return h('li', {}, tap ? h('button', { 'data-k': `row:${id}:${x.name}`, 'aria-expanded': has ? String(open) : null, on: { click: tap } }, inside, h('u', {}, view ? '›' : open ? '▾' : '▸')) : inside, bar, open && below(x));
@@ -820,9 +821,11 @@ const pager = () => {
 };
 // How much is shown, and from when to when.
 const shownSpan = v => {
-  const end = v && v.start + v.n * v.step, moment = t => since === null ? stamp(t) : `${date(t)}, ${clock(t)}`;
-  $('resspan').textContent = !v ? '' : v.step >= 86400 ? `${long(v.n * v.step)}: ${date(v.start)} – ${date(end - v.step)}` : `${long(v.n * v.step)}: ${moment(v.start)} – ${moment(end)}`;
+  const end = v && v.start + v.n * v.step, whole = SHORT[span] && zoom === 1 ? tr(RANGES.find(r => r[0] === span)[1]) : v && long(v.n * v.step), moment = t => since === null ? stamp(t) : `${date(t)}, ${clock(t)}`;
+  $('resspan').textContent = !v ? '' : v.step >= 86400 ? `${long(v.n * v.step)}: ${date(v.start)} – ${date(end - v.step)}` : `${whole}: ${moment(SHORT[span] && zoom === 1 ? end - SHORT[span] : v.start)} – ${moment(end)}`;
   if (v && SHORT[span] && !own) $('resspan').textContent += ' · ' + tr('without AXIOM’s own feed');
+  const compared = $('resback');
+  if (v && !$('rescmp').hidden && compared.selectedIndex > 0) $('resspan').textContent += ' · ' + tr('Compare with') + ': ' + compared.selectedOptions[0].text;
 };
 // Enlarged charts fit the screen: what is too tall is taken from the curves,
 // down to a height that can still be read.
@@ -986,4 +989,6 @@ $('resback').addEventListener('change', e => { against = +e.target.value; paint(
 addEventListener('pointerdown', e => { if (!e.target.closest?.('#resmore')) $('resmore').open = false });
 // One filter for every chart, the full screen and the list below.
 $('resq').addEventListener('input', paint);
+// On a phone the filter is behind its sign; with words in it it stays.
+$('resfind').addEventListener('click', () => { const open = $('resbar').classList.toggle('find'); $('resfind').setAttribute('aria-pressed', String(open)); if (open) $('resq').focus(); else if ($('resq').value) { $('resq').value = ''; paint() } });
 }

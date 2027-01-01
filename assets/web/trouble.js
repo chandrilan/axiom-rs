@@ -54,7 +54,23 @@ const updates = D => {
       h('details', { 'data-up': u.at, open: opened.has(u.at) && '' }, h('summary', { 'data-k': 'up:' + u.at }, 'What changed'), h('ul', { class: 'plain' }, u.items.map(([k, n, a, b]) => h('li', {}, raw(`${k === 'nextcloud' ? 'Nextcloud' : n}${a && b ? ` ${a} → ${b}` : b ? ` ${b}` : ''}`)))))));
   } }));
 };
-const runs = D => D.journal.map(j => ({ kind: 'run', from: j[0], to: j[0], node: () => h('li', {}, h('time', {}, stamp(j[0])), h('span', {}, j[2].replace(/ \(run [^)]*\)$/, ''))) }));
+// V-770: what happened in words of the page, not as the command line prints it.
+const STATE = { ok: 'went well', fail: 'failed', failed: 'failed', warn: 'with warnings', stale: 'copy is old', refused: 'was refused', paused: 'paused', skipped: 'left out' };
+const RUNS = { run: 'Nightly run', bkp: 'Backup', bchk: 'Backup check', pip: 'Copy to the Pi', offg: 'Copy away from home' };
+const told = ([, kind, text, d = {}]) => {
+  const state = d.st === undefined ? '' : tr(STATE[d.st] || String(d.st));
+  if (RUNS[kind]) return `${tr(RUNS[kind])}: ${state || '?'}${+d.d ? ' · ' + long(+d.d) : ''}`;
+  const change = d.ov && d.nv ? ` ${d.ov} → ${d.nv}` : '';
+  if (kind === 'pkg') return tr`Package ${d.n}: ${d.o ? `${d.o} → ` : ''}${d.v}`;
+  if (kind === 'ctu') return tr`Container ${d.n} updated` + change;
+  if (kind === 'ctr') return tr`Container ${d.n} restarted on a new image` + change;
+  if (kind === 'nc') return `Nextcloud ${d.o} → ${d.v}`;
+  if (kind === 'cmd') return tr`${d.u}: axiom ${String(d.c).replace('-', ' ')}`;
+  if (kind === 'inst_miss') return tr`The version of ${d.component} could not be read`;
+  if (kind === 'mute' || kind === 'action') return tr`Message ${d.what} ${d.key || ''} (${d.by || '?'})`;
+  return text.replace(/ \(run [^)]*\)$/, '');
+};
+const runs = D => D.journal.map(j => ({ kind: 'run', from: j[0], to: j[0], node: () => h('li', {}, h('time', {}, stamp(j[0])), h('span', {}, told(j))) }));
 const byHand = D => D.safety.log.map(([t, kind, what, user, b]) => ({ kind: 'hand', from: t, to: t, node: () => h('li', {}, h('time', {}, stamp(t)), h('span', { class: what.startsWith('wrong') ? 'new' : '' }, raw(kind === 'cmd' ? tr`${user}: axiom ${what.replace('-', ' ')}` : `${user} ${tr(DID[what] || what)}${b ? ` (${b})` : ''}`)), h('small', { class: 'dim' }, kind === 'cmd' ? 'Command line' : 'Cockpit')) }));
 
 const list = (D, own) => {

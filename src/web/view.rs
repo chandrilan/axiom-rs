@@ -993,6 +993,23 @@ pub fn build(
     Ok(data)
 }
 
+/// The fields of an event the page words itself (V-770).
+const TOLD: [&str; 13] = [
+    "st",
+    "d",
+    "n",
+    "o",
+    "v",
+    "ov",
+    "nv",
+    "u",
+    "c",
+    "what",
+    "key",
+    "by",
+    "component",
+];
+
 /// The last events worth a line of their own.
 fn journal(env: &Env<'_>) -> Vec<Value> {
     events(env, "", 3)
@@ -1006,13 +1023,20 @@ fn journal(env: &Env<'_>) -> Vec<Value> {
         })
         .take(60)
         .map(|e| {
+            // What the page says in words of its own; the text is for the
+            // kinds it has none for.
+            let told: serde_json::Map<String, Value> = TOLD
+                .iter()
+                .filter_map(|k| Some(((*k).to_owned(), e.data.get(*k)?.clone())))
+                .collect();
             json!([
                 e.time,
                 e.kind,
                 crate::history::show::describe(e)
                     .split_whitespace()
                     .collect::<Vec<_>>()
-                    .join(" ")
+                    .join(" "),
+                told
             ])
         })
         .collect()

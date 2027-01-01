@@ -179,6 +179,7 @@ const chips = () => {
   const chosen = mode === 'access' ? services : picked, key = [mode, ...names, '|', ...chosen, '|', ...classes, AX.lang].join();
   if (key === drawn) return; drawn = key;
   put('lvwhat', ...names.map(n => chip(chosen, n, n, hue(n))));
+  sources();
   put('lvstatus', ...(mode === 'access' ? ['2', '3', '4', '5'].map(c => Object.assign(chip(classes, c, c + 'xx'), { title: tr(MEANING[c]) })) : []));
 };
 
@@ -238,6 +239,11 @@ $('lvmode').addEventListener('click', e => {
   for (const b of $('lvmode').children) b.setAttribute('aria-pressed', String(b.dataset.mode === mode));
   put('lvbox'); repaint(); open();
 });
+// Two rows of names; the rest unfolds.
+const sources = () => { const all = $('lvwhat').classList.contains('all'); $('lvall').hidden = !all && $('lvwhat').scrollHeight <= $('lvwhat').clientHeight + 2; $('lvall').textContent = all ? tr('Fewer') : tr`All ${$('lvwhat').children.length}` };
+$('lvall').addEventListener('click', () => { $('lvall').setAttribute('aria-pressed', String($('lvwhat').classList.toggle('all'))); sources() });
+new ResizeObserver(sources).observe($('lvwhat'));
+for (const b of document.querySelectorAll('button.why')) b.addEventListener('click', () => b.setAttribute('aria-expanded', String(b.closest('.head').classList.toggle('told'))));
 $('lvfind').addEventListener('input', e => { find = e.target.value.trim().toLowerCase(); repaint() });
 $('lvpause').addEventListener('click', () => { if (past || paused || missed) return resume(); paused = true; state() });
 // From a chosen moment backwards, and forwards again.

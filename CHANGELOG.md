@@ -4,13 +4,18 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.68.0 (2027-01-01)
+
 ### Before the update
 - Nothing to do.
 
 ### Changed
-- **Web:** in the list of a point: what no program accounts for is called "Short-lived processes", rows at 0.0 % are folded again, and the time of the looks is weighed to the point. In the ranges of seconds swap, disks and waiting of the services of the host are no longer left out. "Kernel and short-lived" in the Host view has a colour that does not look like a gap.
-- **Web:** a list that is scrolled stays where it is when new values arrive.
-- **Web:** the RAM of a program counts only what is its own, so programs no longer add up to more than their service; the rest is named as shared memory and file cache. The programs of the page job stand under "AXIOM: web page".
+- **Web:** the RAM of containers and services is counted as the server's: files kept in RAM no longer count, so the parts no longer add up to more than what is used. Values are lower than before; older curves keep the old way. A program counts only its own memory, the rest is "Shared memory and kernel".
+- **Web:** the list of a point is shorter: open are only the largest three with a program worth a look, small programs are one line, rows at 0.0 % are folded, what no program accounts for is named for each measure, the programs of the page job stand under "AXIOM: web page", and the list stays where it was scrolled to.
+- **Web:** colours that are easy to tell apart, no list of names above a split chart, "1 h" instead of "61 min", a "Kernel and short-lived" area that does not look like a gap. In the ranges of seconds swap, disks and waiting of the services of the host are no longer left out.
+- **Web:** "What happened" says runs in plain words, and names on the map of a phone are no longer cut off.
+- **Web:** what `axiom-feed` notes of the processes in memory is limited to 12 MB.
+- **Web:** on a phone the heads of "Resources" and of the live lines are compact: the explanation is behind "?", the name filter behind a sign, the comparison under "⋯", two rows of log sources with "All", and every log line has the address on a line of its own.
 
 ## 0.67.0 (2027-01-01)
 
