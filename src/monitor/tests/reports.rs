@@ -871,6 +871,27 @@ fn the_nightly_report_names_what_is_open_but_not_what_the_night_settles() {
         monitor::open_summary(&b.paths, &berlin()),
         "container x (since 10.12.)"
     );
+    // The night of a real server (anonymized): dismissed findings were
+    // named again every night.
+    let night = "health:kernel:io-error";
+    for (key, detail) in [(night, "I/O error"), ("log:authelia", "3 errors")] {
+        cycle(
+            &b,
+            &mut store,
+            &Settings::default(),
+            &[CheckResult::fail_now(key, detail)],
+            NOW,
+        );
+    }
+    store
+        .save(&b.paths.state_dir().join("monitor-state.tsv"))
+        .unwrap();
+    assert!(crate::monitor::muted::Muted::dismiss(&b.paths, night).unwrap());
+    assert!(crate::monitor::muted::Muted::add(&b.paths, "log:authelia", NOW).unwrap());
+    assert_eq!(
+        monitor::open_summary(&b.paths, &berlin()),
+        "container x (since 10.12.)"
+    );
 }
 
 #[test]

@@ -681,11 +681,13 @@ impl Reporter<'_> {
 /// `container x (since 20.12.), ...`; empty if there are none. What the night
 /// itself settles or reports (`run:`, `backup:`, `job:nightly`) is left out:
 /// the monitor has not looked at it since. So are the findings of the version
-/// watcher (V-318): they have their own room.
+/// watcher (V-318): they have their own room. And what the operator muted or
+/// dismissed is not said again.
 #[must_use]
 pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
     const SHOWN: usize = 12;
     let (store, _) = Store::load(&state_file(paths, "monitor-state.tsv"));
+    let muted = super::muted::Muted::load(paths);
     let items: Vec<String> = store
         .entries
         .iter()
@@ -695,6 +697,7 @@ pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
                 && !k.starts_with("backup:")
                 && !k.starts_with(VERSIONS_PREFIX)
                 && k.as_str() != "job:nightly"
+                && muted.keys().all(|m| m != k.as_str())
         })
         .map(|(k, e)| {
             format!(
