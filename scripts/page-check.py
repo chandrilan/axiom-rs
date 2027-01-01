@@ -202,7 +202,7 @@ def untranslated(folder):
                 sources[name] = file.read()
     known = {found.replace("\\'", "'") for found in re.findall(text + r":\s*'", sources.pop("lang.js"))}
     wanted = []
-    for block in re.findall(r"const HELP(?:_TOTAL|_SPLIT|_HOST)? = \{(.*?)\n\};", sources["resources.js"], re.S):
+    for block in re.findall(r"const HELP(?:_\w+)? = \{(.*?)\n\};", sources["resources.js"], re.S):
         wanted += re.findall(r"(?:^  \w+: |\[id, )" + text, block, re.M)
     # The titles of the charts and of their lines.
     wanted += re.findall(r"^  \['[\w.]+', " + text, sources["resources.js"], re.M)

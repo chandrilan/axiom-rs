@@ -215,7 +215,7 @@ const space = zones => {
   if (flat || !$('map').clientWidth) return false;
   if (!scene) {
     $('map').className = 'space';
-    try { scene = AXScene.create($('map'), { label: nodeButton, pick: id => pick(id), calm: calmed(), redraw: () => setTimeout(drawMap), weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
+    try { scene = AXScene.create($('map'), { name: tr('Map of the services. Arrow keys turn it, + and - zoom, W A S D walk, Home shows all of it.'), label: nodeButton, pick: id => pick(id), calm: calmed(), redraw: () => setTimeout(drawMap), weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
     if (!scene) { flat = true; return false }
     played = 0;
   }
@@ -333,7 +333,7 @@ const paint = () => {
   const LAY = [['all', 'Everything'], ['traffic', 'Traffic'], ['needs', 'Dependencies'], ['backup', 'Backup and copies'], ['out', 'Outwards']];
   put('layers', LAY.map(([k, t]) => h('button', { 'data-y': k, 'data-k': 'y:' + k, 'aria-pressed': String(layer === k), css: { '--c': `var(--${k})` } }, k !== 'all' && h('i'), t)));
   legend();
-  for (const n of N) if (n.containers) { const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"] em`); if (e) e.textContent = away(n) ? tr('stopped') : n.sub }
+  for (const n of N) if (n.containers) { const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"] em`); if (e) e.textContent = tr(away(n) ? 'stopped' : n.sub) }
   if (scene) { scene.restyle(); return headline() }
   for (const n of N) {
     const e = $('map').querySelector(`[data-n="${CSS.escape(n.id)}"]`);

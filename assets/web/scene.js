@@ -51,7 +51,7 @@ const PITCH = [2.5, 2.15];
 // `box` gets the canvas and the labels; `o` tells it what is chosen.
 const create = (box, o) => {
   const canvas = document.createElement('canvas'), labels = document.createElement('div');
-  canvas.className = 'gl'; canvas.tabIndex = 0; canvas.setAttribute('role', 'img'); labels.className = 'labels';
+  canvas.className = 'gl'; canvas.tabIndex = 0; canvas.setAttribute('role', 'img'); canvas.setAttribute('aria-label', o.name); labels.className = 'labels';
   const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, failIfMajorPerformanceCaveat: !o.force });
   if (!gl) return null;
   box.replaceChildren(canvas, labels);
@@ -215,7 +215,7 @@ const create = (box, o) => {
     links = wiresOf;
     if (set.shape !== shape) {
       set.shape = shape; labels.replaceChildren();
-      if (!home) { fit(); Object.assign(cam, want, { at: [...want.at] }) } else fit(true);
+      if (!home) { fit(); Object.assign(cam, want, { at: [...want.at] }) } else fit(own);
     }
     // The titles are made anew each time: that of a mirror changes.
     const focused = active;
@@ -231,13 +231,15 @@ const create = (box, o) => {
   // ---- the camera
   // Turned so that everything fits with room for the labels.
   const fit = keep => {
+    // The plates have to be seen whole; the services need room for their names as well.
+    const rims = edges.map(e => e[0]);
     const tall = W / H < 1.1, c = { yaw: tall ? -1.5708 : -.06, pitch: tall ? 1.12 : 1.14, dist: 30, at: [0, 1, 0] }, body = nodes.flatMap(n => [-1, 1].flatMap(k => [[n.p[0] + k, n.p[1], n.p[2] + k], [n.p[0] - k, n.p[1] + n.h, n.p[2] + k]]));
     const sx = 1 - Math.min(.3, (narrow ? 40 : 90) / W), sy = 1 - Math.min(.3, 70 / H), f = 1 / Math.tan(.3);
     for (let k = 0; k < 14 && body.length; k++) {
       const back = [Math.sin(c.yaw) * Math.cos(c.pitch), Math.sin(c.pitch), Math.cos(c.yaw) * Math.cos(c.pitch)], right = unit(cross([0, 1, 0], back)), up = cross(back, right);
-      const seen = body.map(p => { const d = sub(p, c.at), z = c.dist - dot(d, back); return [dot(d, right) / z * f / (W / H), dot(d, up) / z * f] }), low = i => Math.min(...seen.map(p => p[i])), high = i => Math.max(...seen.map(p => p[i]));
+      const on = list => list.map(p => { const d = sub(p, c.at), z = c.dist - dot(d, back); return [dot(d, right) / z * f / (W / H), dot(d, up) / z * f] }), seen = on(body), all = [...seen, ...on(rims)], low = (i, of = all) => Math.min(...of.map(p => p[i])), high = (i, of = all) => Math.max(...of.map(p => p[i]));
       const mx = (low(0) + high(0)) / 2 * c.dist / f * (W / H), my = (low(1) + high(1)) / 2 * c.dist / f;
-      c.at = c.at.map((v, i) => v + right[i] * mx + up[i] * my); c.dist *= Math.max((high(0) - low(0)) / 2 / sx, (high(1) - low(1)) / 2 / sy);
+      c.at = c.at.map((v, i) => v + right[i] * mx + up[i] * my); c.dist *= Math.max((high(0, seen) - low(0, seen)) / 2 / sx, (high(1, seen) - low(1, seen)) / 2 / sy, (high(0) - low(0)) / 2 / (1 - 24 / W), (high(1) - low(1)) / 2 / .98);
     }
     home = c; if (!keep) { Object.assign(want, home, { at: [...home.at] }); focus = null }
   };
@@ -259,6 +261,8 @@ const create = (box, o) => {
   const project = p => { const m = view, w = m[3] * p[0] + m[7] * p[1] + m[11] * p[2] + m[15]; if (w <= .1) return null; return [((m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12]) / w * .5 + .5) * W, (.5 - (m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13]) / w * .5) * H, w] };
   const pick = (x, y) => { let best = null, far = 1e9; for (const n of nodes) { const a = project(n.p), b = project([n.p[0], n.p[1] + n.h, n.p[2]]); if (!a || !b) continue; const r = Math.max(14, n.r / a[2] * H / (2 * Math.tan(.3))), dx = b[0] - a[0], dy = b[1] - a[1], t = clamp(((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1); if (Math.hypot(x - a[0] - dx * t, y - a[1] - dy * t) < r && a[2] < far) { far = a[2]; best = n.id } } return best };
 
+  // The box outlives the scene: what listens to it ends with the scene.
+  const ended = new AbortController();
   const fingers = new Map(); let moved = 0, span = 0, armed = false;
   const place = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] };
   canvas.addEventListener('pointerdown', e => { fingers.set(e.pointerId, place(e)); moved = 0; span = 0; armed = true; canvas.setPointerCapture(e.pointerId) });
@@ -275,16 +279,17 @@ const create = (box, o) => {
   canvas.addEventListener('contextmenu', e => e.preventDefault());
   canvas.addEventListener('dblclick', e => { const id = pick(...place(e)); if (id) fly(id); else reset() });
   // The wheel belongs to the page until somebody clicked into the scene.
-  box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); toward(Math.exp(clamp(e.deltaY, -120, 120) * .0022), place(e)) }, { passive: false });
-  box.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') armed = false });
-  canvas.addEventListener('keydown', e => { const k = { ArrowLeft: () => turn(-24, 0), ArrowRight: () => turn(24, 0), ArrowUp: () => turn(0, 24), ArrowDown: () => turn(0, -24), '+': () => zoom(.85), '-': () => zoom(1.18), Home: () => reset(), w: () => walk(1, 0, 0), s: () => walk(-1, 0, 0), a: () => walk(0, -1, 0), d: () => walk(0, 1, 0), q: () => walk(0, 0, -1), e: () => walk(0, 0, 1) }[e.key]; if (k) { e.preventDefault(); k() } });
+  box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); toward(Math.exp(clamp(e.deltaY, -120, 120) * .0022), place(e)) }, { passive: false, signal: ended.signal });
+  box.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') armed = false }, { signal: ended.signal });
+  canvas.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = { ArrowLeft: () => turn(-24, 0), ArrowRight: () => turn(24, 0), ArrowUp: () => turn(0, 24), ArrowDown: () => turn(0, -24), '+': () => zoom(.85), '-': () => zoom(1.18), Home: () => reset(), w: () => walk(1, 0, 0), s: () => walk(-1, 0, 0), a: () => walk(0, -1, 0), d: () => walk(0, 1, 0), q: () => walk(0, 0, -1), e: () => walk(0, 0, 1) }[e.key]; if (k) { e.preventDefault(); k() } });
   const reset = () => { own = false; fit(); wake() };
 
   // ---- requests and other travellers
-  const send = (path, color, at, kind) => { if (queue.length < 4000) queue.push({ path, color, at, kind }) };
+  const send = (path, color, at, kind) => { if (queue.length >= 4000) queue = queue.filter(q => q.at > performance.now()); if (queue.length < 4000) queue.push({ path, color, at, kind }) };
   const depart = now => {
     let rest = null;
-    for (const q of queue) if (q.at <= now) { if (dots.length < 900) dots.push({ ...q, leg: 0, t: 0, v: q.kind ? .5 : .8 + Math.random() * .25, side: (Math.random() - .5) * .22 }) } else (rest ??= []).push(q);
+    // What was due while nobody saw the map does not come all at once.
+    for (const q of queue) if (q.at <= now) { if (dots.length < 900 && now - q.at < 2000) dots.push({ ...q, leg: 0, t: 0, v: q.kind ? .5 : .8 + Math.random() * .25, side: (Math.random() - .5) * .22 }) } else (rest ??= []).push(q);
     queue = rest || [];
   };
   const travel = (dt, out) => {
@@ -299,15 +304,15 @@ const create = (box, o) => {
   };
 
   // ---- a picture
-  let awake = false, visible = true, last = 0, slow = 0, frames = 0, still = 0, dead = false;
+  let awake = false, visible = true, last = 0, slow = 0, frames = 0, still = 0, dead = false, next = 0;
   const wake = () => { still = 0; if (!awake && visible && !dead) { awake = true; last = performance.now(); requestAnimationFrame(frame) } };
   const uniforms = p => { gl.useProgram(p.p); gl.uniformMatrix4fv(p.at('uView'), false, view); gl.uniform3fv(p.at('uFog'), C.back); gl.uniform1f(p.at('uDim'), 0); gl.uniform3fv(p.at('uEye'), eye); gl.uniform1f(p.at('uFar'), Math.max(home?.dist || 30, cam.dist)) };
   const frame = now => {
     awake = false; if (dead || !visible || !paint) return;
-    const gap = now - last, dt = Math.min(.06, gap / 1000); last = now;
+    const gap = Math.max(0, now - last), dt = Math.min(.06, gap / 1000); last = now;
     // A device that cannot follow gets fewer pixels, then the flat map.
     if (gap < 500 && ++frames > 20) { slow += gap > 70 ? 1 : slow > 0 ? -1 : 0; if (slow > 50) { slow = 0; frames = 0; if (ratio > 1) { ratio = 1; resize() } else if (!o.force) { stop(); o.weak(); return } } }
-    const ease = 1 - Math.exp(-dt * 7); let moving = queue.length || dots.length;
+    const ease = 1 - Math.exp(-dt * 7); let moving = dots.length;
     for (const k of ['yaw', 'pitch', 'dist']) { const d = want[k] - cam[k]; cam[k] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     for (let i = 0; i < 3; i++) { const d = want.at[i] - cam.at[i]; cam.at[i] += d * (o.calm ? 1 : ease); if (Math.abs(d) > .002) moving = 1 }
     eye = [cam.at[0] + Math.sin(cam.yaw) * Math.cos(cam.pitch) * cam.dist, cam.at[1] + Math.sin(cam.pitch) * cam.dist, cam.at[2] + Math.cos(cam.yaw) * Math.cos(cam.pitch) * cam.dist];
@@ -344,8 +349,10 @@ const create = (box, o) => {
     glow();
     name(inner);
     if (moving) still = 0;
-    // Nothing moves: the next picture only when something happens.
-    if (still++ < 4) { awake = true; requestAnimationFrame(frame) } else if (queue.length) setTimeout(wake, 200);
+    // Nothing moves: the next picture only when something happens. A new size
+    // may have asked for one already; two at a time would never end.
+    if (still++ < 4) { if (!awake) { awake = true; requestAnimationFrame(frame) } }
+    else if (queue.length) { clearTimeout(next); next = setTimeout(wake, clamp(queue.reduce((t, q) => Math.min(t, q.at), Infinity) - now, 20, 1000)) }
   };
   // Labels that would cover a more important one step back.
   let parts = [];
@@ -367,7 +374,7 @@ const create = (box, o) => {
     inner.forEach((i, n) => { const p = project(i.p), e = parts[n].e; if (p) { const w = i.x.name.length * 7 + 12; e.style.transform = `translate(-50%,-100%) translate(${p[0].toFixed(1)}px,${(p[1] - 4).toFixed(1)}px)`; e.classList.toggle('back', !free(p[0], p[1] - 24, w, 20)) } });
   };
   const resize = () => { const w = box.clientWidth, h = box.clientHeight; if (!w || !h) return; const turned = paint && (w < 600) !== narrow; W = w; H = h; canvas.width = Math.round(w * ratio); canvas.height = Math.round(h * ratio); targets(); fit(own); if (turned) o.redraw(); wake() };
-  const stop = () => { dead = true; ro.disconnect(); io.disconnect(); gl.getExtension('WEBGL_lose_context')?.loseContext(); box.replaceChildren() };
+  const stop = () => { dead = true; clearTimeout(next); ended.abort(); box.style.height = ''; ro.disconnect(); io.disconnect(); gl.getExtension('WEBGL_lose_context')?.loseContext(); box.replaceChildren() };
   ratio = Math.min(2, devicePixelRatio || 1);
   const ro = new ResizeObserver(() => { for (const m of marks) m.w = m.t = undefined; resize() }); ro.observe(box);
   const io = new IntersectionObserver(e => { visible = e[0].isIntersecting; if (visible) wake() }); io.observe(box);

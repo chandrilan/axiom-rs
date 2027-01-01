@@ -43,6 +43,25 @@
     }
     if (view === 'resources' && seen.size < 20) bad.push(`only ${seen.size} buttons were pressed`);
   };
+  // The map in space, and the flat one after the graphics card was lost.
+  const map = async (doc, bad) => {
+    const win = frame.contentWindow, box = doc.querySelector('#map'), canvas = box.querySelector('.gl');
+    // Without WebGL the page is flat from the beginning.
+    if (!canvas) return;
+    const taken = (on, event) => { on.dispatchEvent(event); return event.defaultPrevented };
+    const wheel = () => taken(box, new win.WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true }));
+    if (!canvas.getAttribute('aria-label')) bad.push('the map has no name');
+    if (taken(canvas, new win.KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))) bad.push('the map takes the shortcuts of the browser');
+    canvas.setPointerCapture = () => {};
+    canvas.dispatchEvent(new win.PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+    if (!wheel()) bad.push('the wheel does not zoom the map after a click');
+    canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
+    for (let i = 0; i < 50 && box.className !== 'flat'; i++) await wait(100);
+    if (box.className !== 'flat') return bad.push('without its graphics the map does not become the flat one');
+    if (wheel()) bad.push('the flat map swallows the wheel');
+    const over = Math.max(...[...box.querySelectorAll('.zone')].map(z => z.getBoundingClientRect().bottom)) - box.getBoundingClientRect().bottom;
+    if (over > 1) bad.push(`the flat map runs over what stands below it by ${Math.round(over)} px`);
+  };
   const look = async () => {
     await wait(3000);
     const doc = frame.contentDocument, bad = [];
@@ -89,6 +108,7 @@
         if (!big.hidden) doc.querySelector('#bigshut').click();
       }
     }
+    else if (view === 'live') await map(doc, bad);
     const wide = doc.documentElement.scrollWidth - doc.documentElement.clientWidth;
     if (!press && wide > 1) bad.push(`the page scrolls sideways by ${wide} px`);
     for (const table of press ? [] : doc.querySelectorAll('table.cards')) {
