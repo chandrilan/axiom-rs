@@ -4,6 +4,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.62.0 (2027-01-01)
+
 ### Before the update
 - Nothing to do.
 
@@ -25,6 +27,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** "Programs and logs" of a container has a button that copies all it shows. (V-755)
 
 ### Fixed
+- **Web:** on "Resources" the chart no longer jumps up and down while a finger moves over it; the legend has fixed columns.
 - The night report no longer names a dismissed or muted finding under "Still open".
 - **Web:** the storage page no longer calls the disks healthy while a pool counts errors; a German percentage in "The last seven days" has its comma; an empty timetable draws no hours.
 - **Web:** "Read and written" on the storage page shows disks with Btrfs again; their device was looked up by a number no disk has, so they were missing.
