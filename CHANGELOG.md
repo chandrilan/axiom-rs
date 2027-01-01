@@ -7,6 +7,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Before the update
 - Nothing to do.
 
+### New
+- **Web:** the backup page says what the Pi's last fetch was made of: how much it moved, how much of that is new data and by how much the repository grew or shrank; the running fetch names its new data. (V-748)
+
 ### Changed
 - **Monthly report:** how full a disk is on the day of the report, with the change since the first night of the month and, if clearly higher in between, the highest value and its night. (V-750)
 - **Schedule:** a dry run of the tick leaves the recorded tick status alone. (V-749)

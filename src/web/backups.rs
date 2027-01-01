@@ -107,6 +107,53 @@ fn speed(env: &Env<'_>) -> Option<(i64, i64)> {
     Some((size / number(&check, "d")?, check.time))
 }
 
+/// V-748: what the Pi's last fetch was made of. `moved`: what the Pi says it
+/// took; `new`: what the backups added since the fetch before it; `net`: by
+/// how much the repositories grew or shrank in that time; `since`: what the
+/// backups added since the last fetch, for the one to come.
+fn fetched_parts(env: &Env<'_>, archives: &[Event]) -> Value {
+    let done: Vec<i64> = events(env, "pip", DAYS)
+        .iter()
+        .filter(|e| word(e, "st") == "ok")
+        .map(|e| e.time)
+        .collect();
+    let Some((&at, before)) = done.split_last() else {
+        return Value::Null;
+    };
+    let added = |from: i64, to: i64| -> i64 {
+        archives
+            .iter()
+            .filter(|e| e.time > from && e.time <= to)
+            .filter_map(|e| number(e, "w"))
+            .sum()
+    };
+    let since = added(at, env.now);
+    let Some(&before) = before.last() else {
+        return json!({"since": since});
+    };
+    let sizes = events(env, "repo", DAYS);
+    let size_at = |t: i64| {
+        let mut newest: BTreeMap<&str, i64> = BTreeMap::new();
+        for e in sizes.iter().filter(|e| e.time <= t) {
+            if let Some(bytes) = number(e, "b") {
+                newest.insert(word(e, "n"), bytes);
+            }
+        }
+        (!newest.is_empty()).then(|| newest.values().sum::<i64>())
+    };
+    // The Pi tells the bytes after its fetch; an older word is of another one.
+    let moved = crate::offsite::PullResult::read(env.paths)
+        .filter(|r| r.arrived() && r.at >= at - 3600)
+        .and_then(|r| r.bytes);
+    json!({
+        "at": at,
+        "moved": moved,
+        "new": added(before, at),
+        "net": size_at(at).zip(size_at(before)).map(|(now, then)| now - then),
+        "since": since,
+    })
+}
+
 /// The services with their copies.
 #[must_use]
 pub fn read(env: &Env<'_>, found: &Found) -> Value {
@@ -204,7 +251,7 @@ pub fn read(env: &Env<'_>, found: &Found) -> Value {
     } else {
         shown(&night)
     };
-    json!({"services": list, "night": night, "away": away(env, found, DAYS), "speed": speed(env)})
+    json!({"services": list, "night": night, "away": away(env, found, DAYS), "speed": speed(env), "fetch": fetched_parts(env, &archives)})
 }
 
 #[cfg(test)]
@@ -232,6 +279,37 @@ mod tests {
 
     fn note(b: &Bench, at: i64, kind: &str, fields: &[(&str, Value)]) {
         b.history.try_record(at, kind, None, fields).unwrap();
+    }
+
+    #[test]
+    fn the_fetch_is_told_apart_into_new_data_and_growth() {
+        // V-748.
+        let b = Bench::new();
+        let arc = |at, bytes: i64| note(&b, at, "arc", &[("n", json!("")), ("w", json!(bytes))]);
+        let repo = |at, bytes: i64| note(&b, at, "repo", &[("n", json!("r")), ("b", json!(bytes))]);
+        repo(NOW - 200_000, 1000);
+        note(&b, NOW - 100_000, "pip", &[("st", json!("ok"))]);
+        arc(NOW - 50_000, 70);
+        repo(NOW - 49_000, 1040);
+        note(&b, NOW - 40_000, "pip", &[("st", json!("ok"))]);
+        arc(NOW - 1000, 5);
+        let told = crate::offsite::PullResult {
+            at: NOW - 39_900,
+            status: "ok".to_owned(),
+            bytes: Some(300),
+            ..Default::default()
+        };
+        std::fs::create_dir_all(b.paths.state_dir()).unwrap();
+        std::fs::write(
+            b.paths.state_dir().join("last-pi-result"),
+            format!("at={}\nstatus=ok\nbytes=300\n", told.at),
+        )
+        .unwrap();
+        let parts = with(&b, |env| fetched_parts(env, &events(env, "arc", DAYS)));
+        assert_eq!(
+            parts,
+            json!({"at": NOW - 40_000, "moved": 300, "new": 70, "net": 40, "since": 5})
+        );
     }
 
     #[test]

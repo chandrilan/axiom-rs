@@ -23,6 +23,10 @@ AX.on('backup', D => {
   $('coh').textContent = hollow ? tr`${name(hollow)}: ${hollow.empty.join(', ')} is empty or missing, so it does not count as backed up` : none.length ? tr`${name(none[0])} was never backed up` : old.length ? tr`The backup of ${name(old[0])} is ${long(D.at - old[0].borg)} old` : open.length ? tr`${name(open[0])} is not in the second copy yet` : D.copy.at ? tr`All ${num(list.length)} lie in both copies` : tr`All ${num(list.length)} are in the backup`;
   const fresh = sum(sized, s => { const n = s.nights.at(-1); return n && n[0] > D.at - OLD ? n[3] || 0 : 0 });
   put('cofacts', [known > 0 && [long(all / rate), 'to read everything back'], known > 0 && [size(fresh), 'new in the last night']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
+  const F = B.fetch;
+  $('cofetch').textContent = F?.moved ? [tr`The last fetch of the Pi moved ${size(F.moved)}: ${size(Math.min(F.new, F.moved))} of it is new data of the backups.`,
+    F.moved > F.new && tr`The rest, ${size(F.moved - F.new)}, is not new: mostly data that "compact" wrote into new files.`,
+    F.net !== null && (F.net < 0 ? tr`The repository shrank by ${size(-F.net)} in that time.` : tr`The repository grew by ${size(F.net)} in that time.`)].filter(Boolean).join(' ') : '';
   $('conote').textContent = !known ? tr('Sizes and times come with the next backup.') : (measured ? tr`Reading back is estimated at ${size(rate)} per second, as fast as the full check of ${date(measured)} read the repository.` : tr`Reading back is estimated at ${size(rate)} per second, an assumption until the first full check measures it.`) + ' ' + tr('Installing the system and starting the services come on top.');
   const step = (t, what) => h('span', { class: t ? D.at - t > OLD ? 'old' : '' : 'none', title: t && stamp(t) }, h('i'), what, h('b', {}, t ? long(D.at - t) : tr('none yet')));
   const rows = [...(night ? [night] : []), ...[...list].sort((a, b) => !!a.borg - !!b.borg || (packed(b) || 0) - (packed(a) || 0))].map(s => {

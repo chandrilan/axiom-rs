@@ -147,7 +147,7 @@ const run = () => {
   if (F) {
     const [since, read, all] = F, r = rate(3), left = all && r > 1000 ? Math.max(0, all - read) / r : null, p = all ? Math.min(1, read / all) : null;
     text('fetchh', tr('The Pi is fetching the backup')); $('fetchbar').hidden = p === null; $('fetchbar').firstChild.style.setProperty('width', (p || 0) * 100 + '%');
-    text('fetchs', [all ? tr`${size(Math.min(read, all))} of about ${size(all)}` : size(read), r !== null && size(r) + '/s', tr`for ${span(now() - since)}`, left !== null && tr`done in about ${span(left)}`].filter(Boolean).join(', '));
+    text('fetchs', [all ? tr`${size(Math.min(read, all))} of about ${size(all)}` : size(read), D().backups.fetch?.since > 0 && tr`about ${size(D().backups.fetch.since)} of it new data`, r !== null && size(r) + '/s', tr`for ${span(now() - since)}`, left !== null && tr`done in about ${span(left)}`].filter(Boolean).join(', '));
   }
 };
 $('runmore').addEventListener('toggle', () => { if (!$('runmore').open && lines === $('runout')) deaf(); run() });
