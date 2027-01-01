@@ -414,7 +414,7 @@ const procsAt = (id, from, step, cores, wanted, title) => {
     const list = [...found.values()].sort((a, b) => b.value - a.value).slice(0, 30);
     const said = x => id === 'cpu' ? fix(x, x < 10 ? 1 : 0) + ' %' : id === 'disk' ? rate(x) : ram(x);
     const idle = list.filter(f => id === 'cpu' ? f.value < .05 : f.value < 1), top = list[0]?.value || 1;
-    const row = f => h('li', {}, h('span', {}, h('b', {}, document.createTextNode(f.path)), h('small', { class: 'dim' }, document.createTextNode([unitName(f.unit), f.count > 1 && `× ${f.count}`].filter(Boolean).join(' ')))), h('em', {}, said(f.value)), h('i', { css: { '--w': f.value / top * 100 + '%', '--c': colour(f.unit) } }));
+    const row = f => h('li', {}, h('span', {}, h('b', {}, document.createTextNode(f.path)), h('small', { class: 'dim' }, document.createTextNode([unitName(f.unit), f.count > 1 && `× ${f.count}`].filter(Boolean).join(' ')))), h('em', {}, said(f.value)), h('i', { css: { '--w': f.value / top * 100 + '%', '--c': f.unit ? colour(f.unit) : 'var(--gone)' } }));
     const rows = l => h('ul', { class: 'procs' }, l.map(row));
     const when_ = minutes.length > 1 ? tr`Processes, mean from ${clock(minutes[0][0])} to ${clock(minutes.at(-1)[0])}` : tr`Processes at ${clock(minutes[0][0])}`;
     box.replaceChildren(head(when_),
@@ -551,6 +551,10 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const there = !full_scale ? 0 : unit === percent ? 100 : ['mem', 'swap'].includes(id) ? Math.max(0, ...known(v.avg[id + '.all'] || [])) : 0;
   const fitted = there ? 0 : host_top;
   const highest = there && most <= there * 1.005 ? there : !fitted && top || (unit === percent && most <= 100.5 ? Math.min(100, round_(most * 1.02, 1000)) : round_(most * 1.02, unit === ram ? 1024 : 1000));
+  // At the full scale what is free of RAM or swap is part of the picture.
+  const all_of = there && ['mem', 'swap'].includes(id) ? v.avg[id + '.all'] : null;
+  const taken = all_of && (areas.length ? areas.at(-1).high.map((y, i) => areas.at(-1).some[i] ? y : null) : v.avg[id + '.used']);
+  const free = i => all_of && taken?.[i] != null && all_of[i] != null ? Math.max(0, all_of[i] - taken[i]) : null;
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
@@ -583,11 +587,13 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       return runs(a.high, i => a.some[i]).map((p, k) => { const back = low[k].reverse(); return 'M' + at(p[0]) + smooth(p) + 'L' + at(back[0]) + smooth(back) + 'Z' }).join('');
     };
     const mark = s('path', { class: 'cursor' }), pin = s('path', { class: 'pin' });
+    const rest_of = all_of && area({ low: taken.map(y => y || 0), high: all_of, some: Array.from({ length: v.n }, (_, i) => free(i) !== null) });
     svg.setAttribute('viewBox', `0 0 ${w} ${H}`);
     const marks = work(v), happened = events(v), side = t => Math.max(4, Math.min(w - 4, X((t - v.start) / v.step)));
     const ticks = times(v, Math.max(2, Math.floor(w / 100)));
     svg.replaceChildren(
       ...marks.map(([a, b, name]) => s('rect', { x: side(a), y: 14, width: Math.max(2, side(b) - side(a)), height: H - 32, fill: 'var(--foam)', opacity: .09 }, s('title', {}, name))),
+      ...rest_of ? [s('path', { d: rest_of, fill: 'var(--traffic)', 'fill-opacity': .12 }, s('title', {}, tr('Free'))), s('text', { x: w - 8, y: Y(highest) + 14, 'text-anchor': 'end' }, tr('Free'))] : [],
       ...[0, .5, 1].map(f => s('path', { class: 'grid', d: `M0 ${Y(highest * f)}H${w}` })),
       ...happened.map(([a, b, name, col]) => s('rect', { x: side(a), y: H - 22, width: Math.max(2, side(b) - side(a)), height: 4, fill: col }, s('title', {}, name))),
       ...(v.before ? shown.map(l => v.before[l[0]] && s('path', { d: path(v.before[l[0]]), fill: 'none', stroke: tone(l[2]), 'stroke-width': 1, 'stroke-dasharray': '3 4', opacity: .7 })).filter(Boolean) : []),
@@ -664,7 +670,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const head = h('b', {}, when(v, i) + ' · ' + unit(added) + (total ? ` (${percent(added / total * 100)})` : ''));
     into.replaceChildren(...[
       all ? h('div', { class: 'rtop' }, head, h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
-      h('ul', {}, rows.slice(0, count).map(li), !all && rest.length > 0 && li({ name: 'Rest', title: tr`${rest.length} more`, value: sum(rest, x => x.value) })),
+      h('ul', {}, rows.slice(0, count).map(li), !all && rest.length > 0 && li({ name: 'Rest', title: tr`${rest.length} more`, value: sum(rest, x => x.value) }), free(i) !== null && li({ name: 'Rest', title: tr('Free'), value: free(i), col: 'color-mix(in srgb, var(--traffic) 30%, transparent)' })),
       all && !every && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
       all && PROCS.includes(id) && mode !== 'total' && listed_procs(v, i, mode),
     ].filter(Boolean));
@@ -776,6 +782,17 @@ const shownSpan = v => {
   $('resspan').textContent = !v ? '' : v.step >= 86400 ? `${long(v.n * v.step)}: ${date(v.start)} – ${date(end - v.step)}` : `${long(v.n * v.step)}: ${moment(v.start)} – ${moment(end)}`;
   if (v && SHORT[span] && !own) $('resspan').textContent += ' · ' + tr('without AXIOM’s own feed');
 };
+// Enlarged charts fit the screen: what is too tall is taken from the curves,
+// down to a height that can still be read.
+const fit = charts => {
+  const curves = charts.map(c => c.box.querySelector('.rchart'));
+  // In full screen the view scrolls by itself, else the page.
+  const scrolled = document.fullscreenElement ? $('bigview').scrollTop : scrollY;
+  const over = $('bigbody').getBoundingClientRect().bottom + scrolled - innerHeight + 10;
+  if (!curves.length || over <= 0) return;
+  for (const svg of curves) svg.style.height = Math.max(220, svg.clientHeight - over / curves.length) + 'px';
+  charts.forEach((c, n) => { drawn[drawn.length - charts.length + n] = c.draw(); drawn[drawn.length - charts.length + n](cursor) });
+};
 // The charts shown as a page of their own inside the view, so that the
 // navigation stays (V-721); a single one may have a second beside it.
 let big = [];
@@ -834,6 +851,7 @@ const paint = () => {
   }
   drawn = [...made, ...large].map(c => c.draw());
   for (const d of drawn) d(cursor);
+  if (open && !detail) fit(large);
   ranking(v);
 };
 
