@@ -21,7 +21,7 @@ What no row below says. Delete an entry when it is done or decided.
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. | open |
-| V-745 | New | Web / Resources | A tapped container shows which programs inside it use the processor and memory at that moment (for example `ffmpeg` apart from the server process of Immich): program names only, no arguments or file names, read live and not stored. | Operator 2027-01-01 asked who and what inside `immich` used 28 % of the processor from 03:00; the view ends at the container, and the answer needs a shell on the server. | open |
+| V-745 | New | Web / Resources | A tapped container shows what it is doing: the programs inside it with their processor and memory share (names only, no arguments) and its last log lines; both read live and not stored. | Operator 2027-01-01 asked who and what inside `immich` used 28 % of the processor from 03:00. It was Immich's checksum check: a thread of the server process, named only in the log, so a list of programs alone would not have answered it. | open |
 
 ## Rejected
 
