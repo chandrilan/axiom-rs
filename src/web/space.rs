@@ -381,6 +381,10 @@ struct Night {
     on: BTreeMap<String, BTreeMap<String, u64>>,
     #[serde(default)]
     open: Vec<Open>,
+    /// V-753: what belongs to no service on the system disk: `snapshots`,
+    /// `images` nobody runs, `rest`.
+    #[serde(default)]
+    other: BTreeMap<String, u64>,
 }
 
 /// The areas that are the main folder of a service: it owns nothing above.
@@ -732,6 +736,7 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
             .collect(),
         on: BTreeMap::new(),
         open,
+        other: BTreeMap::new(),
     };
     for area in &areas {
         let Some(whole) = sizes.get(&area.path) else {
@@ -782,7 +787,107 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
     // Only a list for the page: without it the measurement is good all the same.
     let idle = idle(env, &containers).unwrap_or(Value::Null);
     store.put(IDLE, &idle.to_string())?;
-    store.put(USE, &uses(env).to_string())
+    let uses = uses(env);
+    store.put(USE, &uses.to_string())?;
+    // Last, as this walk is the longest: the night is kept either way.
+    night.other = unclaimed(&night, &idle, &uses);
+    keep(env, store, &night, &sums)?;
+    publish(env, store, &night)
+}
+
+/// V-753: the used bytes of the system disk that no service has, apart into
+/// what only snapshots hold, images nobody runs and the rest.
+fn unclaimed(night: &Night, idle: &Value, uses: &Value) -> BTreeMap<String, u64> {
+    let Some(disk) = night.disks.iter().find(|d| d.id == "system") else {
+        return BTreeMap::new();
+    };
+    let snapshots = uses
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|u| u["mount"] == "/")
+        .and_then(|u| u["snapshots"].as_u64());
+    let images = idle["images"]
+        .as_array()
+        .map(|list| list.iter().filter_map(|i| i[2].as_u64()).sum::<u64>());
+    // A shared folder counts for each that uses it, but lies there once.
+    let twice: u64 = night
+        .areas
+        .iter()
+        .filter(|(path, users, ..)| {
+            users.len() > 1 && disk_of(&night.disks, Path::new(path)) == Some("system")
+        })
+        .map(|(_, users, _, bytes)| bytes * (users.len() as u64 - 1))
+        .sum();
+    let services: u64 = night.on.values().filter_map(|on| on.get("system")).sum();
+    let rest = disk
+        .used
+        .saturating_sub(services.saturating_sub(twice))
+        .saturating_sub(snapshots.unwrap_or(0))
+        .saturating_sub(images.unwrap_or(0));
+    [
+        ("snapshots", snapshots),
+        ("images", images),
+        ("rest", Some(rest)),
+    ]
+    .into_iter()
+    .filter_map(|(key, bytes)| Some((key.to_owned(), bytes?)))
+    .collect()
+}
+
+/// So many nights can be looked into on the page.
+const NIGHTS: i64 = 30;
+/// A smaller change of a service is not worth a line.
+const WORTH: i64 = 10_000_000;
+
+/// V-747: what was added or freed in each of the last nights against the one
+/// before: per service with the folder that moved most, and on the system
+/// disk what belongs to none.
+fn per_night(store: &Store, today: i64) -> Result<Vec<Value>> {
+    let mut kept = Vec::new();
+    for back in (0..=NIGHTS).rev() {
+        let day = today - back * DAY;
+        if let Some(found) = night(store, day, day + DAY, true) {
+            let sums = sums(store, found.at)?;
+            kept.push((found, sums));
+        }
+    }
+    Ok(kept
+        .windows(2)
+        .map(|pair| {
+            let ((old, was), (new, now)) = (&pair[0], &pair[1]);
+            let (folders, before) = (new.folders(), old.folders());
+            let moved = |bytes: &BTreeMap<String, u64>, key: &String| {
+                bytes.get(key).map_or(0, |b| signed(*b))
+            };
+            let services: Vec<Value> = now
+                .keys()
+                .chain(was.keys().filter(|k| !now.contains_key(*k)))
+                .filter_map(|id| {
+                    let by = now.get(id).copied().unwrap_or(0) - was.get(id).copied().unwrap_or(0);
+                    let folder = new
+                        .areas
+                        .iter()
+                        .filter(|(_, users, kind, _)| kind != "shared" && users.contains(id))
+                        .filter_map(|(path, ..)| {
+                            let path = path.as_str();
+                            let by = signed(*folders.get(path)?) - signed(*before.get(path)?);
+                            Some((path, by))
+                        })
+                        .max_by_key(|(_, by)| by.abs())
+                        .filter(|(_, by)| by.abs() >= WORTH);
+                    (by.abs() >= WORTH).then(|| json!([id, by, folder]))
+                })
+                .collect();
+            let other: BTreeMap<&String, i64> = new
+                .other
+                .keys()
+                .filter(|k| old.other.contains_key(*k))
+                .map(|k| (k, moved(&new.other, k) - moved(&old.other, k)))
+                .collect();
+            json!({"at": new.at, "since": old.at, "services": services, "other": other})
+        })
+        .collect())
 }
 
 /// Where the space of each Btrfs went. A subvolume counts with its first
@@ -825,7 +930,8 @@ pub fn used_up(store: &Store) -> Value {
 
 /// Writes what the page shows of the newest night.
 fn publish(env: &Env<'_>, store: &Store, night: &Night) -> Result<()> {
-    let (summary, map) = compare(store, night)?;
+    let (summary, mut map) = compare(store, night)?;
+    map["nights"] = json!(per_night(store, night.at - night.at.rem_euclid(DAY))?);
     store.put(KEPT, &summary.to_string())?;
     fs::create_dir_all(dir(env.paths))?;
     write_public(
@@ -1207,6 +1313,73 @@ mod tests {
             ],
             ..Night::default()
         }
+    }
+
+    #[test]
+    fn a_night_names_what_grew_and_what_belongs_to_no_service() {
+        // V-747, V-753.
+        let b = Bench::new();
+        let store = Store::open(&b.dir.path().join("web.db")).unwrap();
+        let (first, second) = (100 * DAY + 60, 101 * DAY + 60);
+        let mut old = old_night(first, 1_000_000_000);
+        old.other = [("snapshots".to_owned(), 5_000_000_000)].into();
+        let mut new = old_night(second, 1_200_000_000);
+        new.other = [("snapshots".to_owned(), 1_000_000_000)].into();
+        for (night, bytes) in [(&old, 1_000_000_000_u64), (&new, 1_200_000_000)] {
+            let sums = [(("cloud".to_owned(), "data"), bytes)].into();
+            let (zone, settings) = (jiff::tz::TimeZone::UTC, super::super::Settings::default());
+            let env = Env {
+                paths: &b.paths,
+                runner: b.runner.as_ref(),
+                logger: &b.logger,
+                history: None,
+                settings: &settings,
+                hostname: "",
+                now: night.at,
+                zone: &zone,
+                fetch: &|_, _| Ok(()),
+            };
+            keep(&env, &store, night, &sums).unwrap();
+        }
+        let nights = per_night(&store, 101 * DAY).unwrap();
+        assert_eq!(
+            nights,
+            [json!({
+                "at": second, "since": first,
+                "services": [["cloud", 200_000_000, ["/mnt/data/apps/cloud", 200_000_000]]],
+                "other": {"snapshots": -4_000_000_000_i64},
+            })]
+        );
+    }
+
+    #[test]
+    fn what_no_service_has_is_the_rest_of_the_system_disk() {
+        // V-753.
+        let night = Night {
+            disks: vec![Disk {
+                id: "system".to_owned(),
+                root: "/".to_owned(),
+                used: 100,
+                all: 200,
+                folders: Vec::new(),
+            }],
+            on: [("a".to_owned(), [("system".to_owned(), 30)].into())].into(),
+            ..Night::default()
+        };
+        let found = unclaimed(
+            &night,
+            &json!({"images": [[[], "x", 10]]}),
+            &json!([{"mount": "/", "snapshots": 25}]),
+        );
+        assert_eq!(
+            found,
+            [
+                ("images".to_owned(), 10),
+                ("rest".to_owned(), 35),
+                ("snapshots".to_owned(), 25)
+            ]
+            .into()
+        );
     }
 
     #[test]

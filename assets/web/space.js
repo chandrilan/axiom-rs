@@ -29,6 +29,21 @@ const services = D => {
   }), list.length > 12 && h('li', {}, h('button', { 'data-k': 'spmore', on: { click: () => { more = !more; services(D) } } }, more ? 'Show less' : tr`Show all ${num(list.length)}`)));
 };
 
+// ---- which night grew (V-747, V-753)
+const OTHER = { snapshots: 'Held only by snapshots', images: 'Images nobody runs', rest: 'The rest of the system disk' };
+let night = 0;
+const moved = n => [...n.services.map(x => ({ name: nice(x[0]), by: x[1], folder: x[2] })), ...Object.entries(n.other).filter(o => Math.abs(o[1]) >= 1e7).map(([k, by]) => ({ name: tr(OTHER[k]), by }))].sort((a, b) => Math.abs(b.by) - Math.abs(a.by));
+const grew = () => {
+  const all = map?.nights || []; $('grew').hidden = !all.length; if (!all.length) return;
+  const totals = all.map(n => sum(moved(n), x => x.by)), top = Math.max(1e8, ...totals.map(Math.abs));
+  const at = Math.max(0, all.findIndex(n => n.at === night)), chosen = night && all[at].at === night ? at : all.length - 1, n = all[chosen];
+  $('grh').textContent = tr`${signed(totals[chosen])} in the night of ${date(n.at)}`;
+  put('grbars', all.map((x, i) => h('button', { 'data-k': 'gr:' + x.at, 'aria-pressed': String(i === chosen), title: `${date(x.at)}: ${signed(totals[i])}`, 'aria-label': `${date(x.at)}: ${signed(totals[i])}`, on: { click: () => { night = x.at; grew() } } },
+    h('i', { class: totals[i] < 0 ? 'down' : '', css: { height: Math.max(1, Math.abs(totals[i]) / top * 50) + '%' } }))));
+  const list = moved(n);
+  put('grlist', list.length ? list.map(x => h('li', {}, h('span', {}, h('b', {}, text(x.name)), x.folder && h('small', {}, tr('Most of it in'), ' ', h('code', {}, text(x.folder[0])), ' ' + signed(x.folder[1]))), h('span', {}, signed(x.by)))) : h('li', {}, h('span', {}, tr('Nothing moved by more than 10 MB.'))));
+};
+
 // ---- what nobody uses (V-356)
 let everything = false;
 const idle = D => {
@@ -83,7 +98,7 @@ const areas = () => {
 const fetchMap = async D => {
   if (!D.space || (map && map.at === D.space.at) || Date.now() - asked < 5000) return;
   asked = Date.now();
-  try { const r = await fetch('space.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { map = await r.json(); if (AX.ui.view() === 'storage') areas() } } catch { /* the next minute asks again */ }
+  try { const r = await fetch('space.json', { cache: 'no-store', redirect: 'error' }); if (r.ok) { map = await r.json(); grew(); if (AX.ui.view() === 'storage') areas() } } catch { /* the next minute asks again */ }
 };
 
 // ---- read and written
@@ -183,7 +198,7 @@ const health = (D, smart) => {
 
 let smart = null;
 AX.on('storage', async D => {
-  services(D); idle(D); where(D); areas(); loads(D); health(D, smart); fetchMap(D);
+  services(D); idle(D); where(D); areas(); grew(); loads(D); health(D, smart); fetchMap(D);
   const L = await AX.ui.history();
   if (L && (L.space !== long || L.smart !== smart)) { long = L.space; smart = L.smart; if (AX.ui.view() === 'storage') { services(AX.ui.data()); health(AX.ui.data(), smart) } }
 });

@@ -8,6 +8,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - Nothing to do.
 
 ### New
+- **Web:** on the storage page, "In which night it grew": one bar per night of the last 30; a tapped night lists the services with the folder that moved most (V-747), and for the system disk what only snapshots hold, images nobody runs and the rest (V-753; these three from the first night after the update).
 - **Web:** on the page of a service, "Programs and logs" of a container shows with the second lock the programs inside it with processor and memory (names only, never arguments) above its live log. (V-745)
 - **Web:** the backup page says what the Pi's last fetch was made of: how much it moved, how much of that is new data and by how much the repository grew or shrank; the running fetch names its new data. (V-748)
 
