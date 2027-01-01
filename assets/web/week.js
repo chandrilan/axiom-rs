@@ -2,7 +2,7 @@
 // this page. Nothing is sent anywhere.
 'use strict';
 {
-const { h, put, num, size, long, date, tr, sum, nice } = AX.ui;
+const { h, put, num, size, long, date, tr, sum, nice, fix } = AX.ui;
 const WEEK = 7 * 86400;
 const line = (what, said, bad) => h('li', {}, h('span', {}, what), h('span', { class: bad ? 'new' : 'dim' }, said));
 
@@ -14,7 +14,7 @@ AX.on('live', D => {
   const failed = [...nights.values()].filter(ok => !ok).length;
   const updates = D.trouble.updates.filter(u => u.at > since), changed = sum(updates, u => u.items.length);
   const restarts = sum(D.server.falls, f => f[4]);
-  const grown = [['root', 'System disk'], ['raid', 'Data disk'], ['backup', 'Backup disk']].map(([key, name]) => { const all = D.growth[key] || [], past = all.filter(x => x[0] <= since).at(-1) || all[0], last = all.at(-1); return past && last && past !== last ? `${tr(name)} ${(last[1] - past[1] >= 0 ? '+' : '−') + Math.abs((last[1] - past[1]) / 10).toFixed(1)} %` : '' }).filter(Boolean);
+  const grown = [['root', 'System disk'], ['raid', 'Data disk'], ['backup', 'Backup disk']].map(([key, name]) => { const all = D.growth[key] || [], past = all.filter(x => x[0] <= since).at(-1) || all[0], last = all.at(-1); return past && last && past !== last ? `${tr(name)} ${(last[1] - past[1] >= 0 ? '+' : '−') + fix(Math.abs((last[1] - past[1]) / 10), 1)} %` : '' }).filter(Boolean);
   put('wklist',
     line('Disturbances', own.length ? tr`${num(own.length)}, the longest ${long((worst[2] ?? D.at) - worst[1])}: ${worst[3]}` : tr('none'), own.length > 0),
     line('Nights', nights.size ? failed ? tr`${num(failed)} of ${num(nights.size)} with a failed step` : tr`all ${num(nights.size)} went well` : tr('none recorded'), failed > 0),

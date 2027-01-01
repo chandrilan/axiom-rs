@@ -162,7 +162,7 @@ const line24 = () => {
   const J = D().jobs, t0 = now(), x = t => (t - t0) / (HOURS * 3600) * 100;
   const next = J.filter(j => !j.often && j.at > t0 && !j.paused).sort((a, b) => a.at - b.at)[0], live = (S?.jobs || []).filter(j => j.live && j.name !== 'web');
   text('axh', live.length ? tr`Running now: ${live.map(j => j.name).join(', ')}` : next ? tr`${next.name} comes in ${span(next.at - t0)}` : tr('Nothing is planned'));
-  put('line24', h('li', { class: 'scale', 'aria-hidden': 'true' }, h('span'), h('div', {}, [0, 6, 12, 18].map(q => { const d = new Date((t0 + q * 3600) * 1000); d.setMinutes(0, 0); const at = d / 1000 + 3600; return h('i', { css: { left: x(at) + '%' } }, clock(at)) })), h('span')),
+  put('line24', J.length > 0 && h('li', { class: 'scale', 'aria-hidden': 'true' }, h('span'), h('div', {}, [0, 6, 12, 18].map(q => { const d = new Date((t0 + q * 3600) * 1000); d.setMinutes(0, 0); const at = d / 1000 + 3600; return h('i', { css: { left: x(at) + '%' } }, clock(at)) })), h('span')),
     [...J].sort((a, b) => a.often - b.often || a.at - b.at).map(j => {
       const mine = (S?.jobs || []).find(z => z.name === j.name), on = mine?.live, wide = Math.max(.35, x(t0 + (j.usual || 0)));
       return h('li', { class: on ? 'on' : '' }, h('span', {}, h('b', {}, j.name), h('small', {}, on ? tr`running for ${span(now() - mine.start)}` : j.paused ? tr('paused') : j.usual ? tr`usually ${long(j.usual)}` : j.when)),
