@@ -16,6 +16,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** "What happened" says runs in plain words, and names on the map of a phone are no longer cut off.
 - **Web:** what `axiom-feed` notes of the processes in memory is limited to 12 MB.
 - **Web:** on a phone the heads of "Resources" and of the live lines are compact: the explanation is behind "?", the name filter behind a sign, the comparison under "⋯", two rows of log sources with "All", and every log line has the address on a line of its own.
+- **Web:** in ranges under a day the arrows of "Resources" have "Now" or the time between them, not a date: they step by the length of the range.
 
 ## 0.67.0 (2027-01-01)
 

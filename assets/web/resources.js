@@ -803,18 +803,22 @@ const once = (id, state, make) => { if (built.get(id) !== state) { built.set(id,
 const chips = (id, list, on, set) => once(id, JSON.stringify([list, on]), () => list.map(([k, t]) => h('button', { 'data-k': id + k, 'aria-pressed': String(on === k), on: { click: () => { set(k); paint() } } }, t)));
 const choose = k => { span = k; cursor = null; zoom = 1; pick = 0; since = null; gone = false };
 // V-567: a button in the look of the others opens the browser's own picker.
-const dayButton = (value, day) => {
+const dayButton = (value, day, label = date(day.getTime() / 1000)) => {
   const input = h('input', { type: 'date', tabindex: '-1', 'aria-hidden': 'true', value, on: { change: e => e.target.value && moveTo(new Date(e.target.value + 'T00:00:00').getTime() / 1000) } });
   const open = () => { try { input.showPicker() } catch { input.focus() } };
-  return h('span', { class: 'pick' }, h('button', { 'data-k': 'respick', 'aria-label': tr('Day'), on: { click: open } }, date(day.getTime() / 1000)), input);
+  return h('span', { class: 'pick' }, h('button', { 'data-k': 'respick', 'aria-label': tr('Day'), on: { click: open } }, label), input);
 };
 // ‹ day › for the short ranges: one window back or on, or from a chosen day.
 const pager = () => {
   const [whole] = WINDOWS[span], start = since ?? Date.now() / 1000 - whole, day = new Date(start * 1000);
   const two = x => String(x).padStart(2, '0'), value = `${day.getFullYear()}-${two(day.getMonth() + 1)}-${two(day.getDate())}`;
+  // Under a day the arrows step by the length of the range, so what stands
+  // between them is the time it ends at, not a day.
+  const end = since === null ? null : since + whole;
+  const label = whole >= 86400 ? undefined : end === null ? tr('Now') : new Date(end * 1000).toDateString() === new Date().toDateString() ? clock(end) : `${date(end)}, ${clock(end)}`;
   once('respick', JSON.stringify([span, since, value]), () => [
     h('button', { 'data-k': 'respick-back', 'aria-label': tr('Earlier'), on: { click: () => moveTo((since ?? Date.now() / 1000 - whole) - whole) } }, '‹'),
-    dayButton(value, day),
+    dayButton(value, day, label),
     h('button', { 'data-k': 'respick-on', 'aria-label': tr('Later'), disabled: since === null ? '' : null, on: { click: () => moveTo(since + whole) } }, '›'),
     since !== null && h('button', { 'data-k': 'respick-now', on: { click: () => moveTo(null) } }, tr('Now')),
   ]);
