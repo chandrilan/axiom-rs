@@ -4,6 +4,16 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.65.0 (2027-01-01)
+
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** "Resources" has four views: Total, Containers, Projects and the new **Host**, split by the services of the host for processor, RAM, swap, disks and waiting. Its scale fits the host; all containers lie on top as one grey block and may reach beyond the picture. The network is not measured per service.
+- **Web:** tap a moment, then a name, to see its processes with bars, path, and processor, RAM, swap or disk; in the Host view all processes of the host stand there at once. The grey block switches between Containers and Host.
+- **Web:** "What uses the most" follows the view; the five largest programs and "Services on the host" below the containers are gone, and the programs are no longer measured apart.
+
 ## 0.64.0 (2027-01-01)
 
 ### Before the update

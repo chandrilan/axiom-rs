@@ -317,19 +317,25 @@ fn row(
     // The services of the host follow as `@name=cpu;mem`.
     let units: BTreeSet<&str> = values
         .keys()
-        .filter_map(|k| {
-            k.strip_prefix("u.cpu:")
-                .or_else(|| k.strip_prefix("u.mem:"))
-        })
+        .filter(|k| k.starts_with("u."))
+        .filter_map(|k| Some(k.split_once(':')?.1))
         .collect();
     for name in units {
-        let cpu = values.get(&format!("u.cpu:{name}")).copied();
-        let mem = values.get(&format!("u.mem:{name}")).copied();
-        if cpu.is_none() && mem.is_none_or(|m| m < sample::UNIT_LEAST.1) {
+        let value = |kind: &str| values.get(&format!("u.{kind}:{name}")).copied();
+        let of = PER_CONTAINER[..6]
+            .iter()
+            .map(|k| value(k))
+            .collect::<Vec<_>>();
+        // A service that only holds a little memory is not worth a line.
+        let small = value("mem").is_none_or(|m| m < sample::UNIT_LEAST.1);
+        if small && of.iter().enumerate().all(|(i, v)| i == 1 || v.is_none()) {
             continue;
         }
-        let of = [cpu.map(tenth), mem.map(tenth)];
-        let text = of.map(|v| v.map_or(String::new(), |v| v.to_string()));
+        let of: Vec<_> = of.into_iter().map(|v| v.map(tenth)).collect();
+        let text: Vec<_> = of
+            .iter()
+            .map(|v| v.map_or(String::new(), |v| v.to_string()))
+            .collect();
         let _ = write!(line, ",@{name}={}", text.join(";"));
         each.insert(format!("@{name}"), json!(of));
     }
@@ -401,7 +407,7 @@ fn steps<'a>(lines: impl Iterator<Item = &'a str>, now: i64, step: i64, count: u
         for (column, field) in fields.enumerate() {
             if let Some((name, values)) = field.split_once('=') {
                 let (prefix, name, kinds): (_, _, &[&str]) = match name.strip_prefix('@') {
-                    Some(unit) => ("u", unit, &PER_CONTAINER[..2]),
+                    Some(unit) => ("u", unit, &PER_CONTAINER[..6]),
                     None => ("c", name, &PER_CONTAINER),
                 };
                 for (kind, value) in kinds.iter().zip(values.split(';')) {

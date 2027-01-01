@@ -1,9 +1,9 @@
 //! V-767: every process of the server, minute by minute, so that a moment of a
 //! chart can be opened: the path of the program, never its arguments, the
-//! container or unit it belongs to, processor and memory. Of each minute the
-//! busiest by processor and by memory stay, seven days long.
+//! container or service it belongs to, processor, memory, swap and disks. Of
+//! each minute the busiest by each of the four stay, seven days long.
 
-use super::{Env, dir, store::Store, write_public};
+use super::{Env, dir, sample::unit_name, store::Store, write_public};
 use crate::error::Result;
 use crate::exec::Command;
 use serde_json::{Value, json};
@@ -13,16 +13,26 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-/// So many of each minute are kept, by processor and by memory.
+/// So many of each minute are kept, by each measure.
 const TOP: usize = 30;
 /// So long a minute is kept, in seconds.
 const KEEP: i64 = 7 * 86400;
 /// Under this name the ticks of the last look are kept. There are 100 a
 /// second (`USER_HZ`), so a tick a second is one percent of one core.
-const KEY: &str = "proc-ticks";
+const KEY: &str = "proc-used";
 
-/// Name, processor ticks used and memory in bytes of one process.
-fn used(dir: &Path) -> Option<(String, u64, u64)> {
+/// What one process used: processor ticks and bytes of its disks since it
+/// started, memory and swap of now.
+#[derive(Default, Clone, Copy)]
+struct Use {
+    ticks: u64,
+    disk: u64,
+    memory: u64,
+    swap: u64,
+}
+
+/// Name and use of one process.
+fn used(dir: &Path) -> Option<(String, Use)> {
     let stat = fs::read_to_string(dir.join("stat")).ok()?;
     // The name stands in brackets and may hold anything, brackets too.
     let (head, tail) = stat.rsplit_once(')')?;
@@ -30,16 +40,25 @@ fn used(dir: &Path) -> Option<(String, u64, u64)> {
     let fields: Vec<&str> = tail.split_whitespace().collect();
     // Counted from the state: user and system time are the 12th and 13th.
     let ticks = fields.get(11)?.parse::<u64>().ok()? + fields.get(12)?.parse::<u64>().ok()?;
-    let memory = fs::read_to_string(dir.join("status"))
-        .ok()
-        .and_then(|t| {
-            t.lines()
-                .find_map(|l| l.strip_prefix("VmRSS:"))
-                .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
-        })
-        .unwrap_or(0);
-    Some((name, ticks, memory * 1024))
+    let read = |file: &str| fs::read_to_string(dir.join(file)).unwrap_or_default();
+    let field = |text: &str, key: &str| {
+        text.lines()
+            .find_map(|l| l.strip_prefix(key))
+            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
+            .unwrap_or(0)
+    };
+    let (status, io) = (read("status"), read("io"));
+    let used = Use {
+        ticks,
+        disk: field(&io, "read_bytes:") + field(&io, "write_bytes:"),
+        memory: field(&status, "VmRSS:") * 1024,
+        swap: field(&status, "VmSwap:") * 1024,
+    };
+    Some((name, used))
 }
+
+/// Processor ticks and disk bytes of each process at a look.
+type Counters = BTreeMap<u32, (u64, u64)>;
 
 /// Id of each running container → its name.
 fn containers(env: &Env<'_>) -> BTreeMap<String, String> {
@@ -59,20 +78,27 @@ fn containers(env: &Env<'_>) -> BTreeMap<String, String> {
     }
 }
 
-/// Whom a process belongs to: its container, else its unit; nothing for the
-/// kernel.
+/// Whom a process belongs to: its container, else its service under the same
+/// name as in the charts; nothing for the kernel.
 fn unit(cgroup: &str, containers: &BTreeMap<String, String>) -> String {
-    let last = cgroup.trim_end().rsplit('/').next().unwrap_or("");
+    let path = cgroup.trim_end().split_once("::").map_or("", |(_, p)| p);
+    let mut last = "";
+    for part in path.split('/').filter(|p| !p.is_empty()) {
+        last = part;
+        // A slice is looked into, everything else counts as a whole.
+        if part == "user.slice" || part.strip_suffix(".slice").is_none() {
+            break;
+        }
+    }
     let container = last
         .strip_prefix("docker-")
         .and_then(|l| l.strip_suffix(".scope"))
         .and_then(|id| containers.get(id));
-    container.cloned().unwrap_or_else(|| {
-        last.strip_suffix(".service")
-            .or_else(|| last.strip_suffix(".scope"))
-            .unwrap_or(last)
-            .to_owned()
-    })
+    match container {
+        Some(name) => name.clone(),
+        None if last.is_empty() => String::new(),
+        None => unit_name(last),
+    }
 }
 
 /// The path of the program; a thread of the kernel has no file and is named
@@ -93,16 +119,13 @@ fn path(dir: &Path, name: &str) -> String {
         .collect()
 }
 
-/// `[path, percent of one core, bytes, how many, unit]` of the busiest, and
-/// the ticks of every process for the next look.
-fn gather(
-    env: &Env<'_>,
-    before: &BTreeMap<u32, u64>,
-    seconds: i64,
-) -> (Vec<Value>, BTreeMap<u32, u64>) {
+/// `[path, percent of one core, bytes, how many, unit, swap, bytes a second
+/// of the disks]` of the busiest, and the counters of every process for the
+/// next look.
+fn gather(env: &Env<'_>, before: &Counters, seconds: i64) -> (Vec<Value>, Counters) {
     let containers = containers(env);
-    let mut found: BTreeMap<(String, String), (u64, u64, u32)> = BTreeMap::new();
-    let mut seen = BTreeMap::new();
+    let mut found: BTreeMap<(String, String), (Use, u32)> = BTreeMap::new();
+    let mut seen = Counters::new();
     for entry in fs::read_dir(env.paths.proc_dir())
         .into_iter()
         .flatten()
@@ -115,38 +138,41 @@ fn gather(
         else {
             continue;
         };
-        let Some((name, ticks, memory)) = used(&entry.path()) else {
+        let Some((name, used)) = used(&entry.path()) else {
             continue;
         };
-        seen.insert(pid, ticks);
+        seen.insert(pid, (used.ticks, used.disk));
         // One that is new has run since it started: all it used counts.
-        let ran = ticks.saturating_sub(before.get(&pid).copied().unwrap_or(0));
+        let old = before.get(&pid).copied().unwrap_or_default();
         let cgroup = fs::read_to_string(entry.path().join("cgroup")).unwrap_or_default();
-        let of = found
+        let (of, count) = found
             .entry((path(&entry.path(), &name), unit(&cgroup, &containers)))
             .or_default();
-        of.0 += ran;
-        of.1 += memory;
-        of.2 += 1;
+        of.ticks += used.ticks.saturating_sub(old.0);
+        of.disk += used.disk.saturating_sub(old.1);
+        of.memory += used.memory;
+        of.swap += used.swap;
+        *count += 1;
     }
     let all: Vec<_> = found.into_iter().collect();
     let mut kept = BTreeSet::new();
-    for by_memory in [false, true] {
-        let mut order: Vec<usize> = (0..all.len()).collect();
-        order.sort_by_key(|&i| {
-            let (ran, memory, _) = all[i].1;
-            std::cmp::Reverse(if by_memory { memory } else { ran })
-        });
+    let measures: [fn(&Use) -> u64; 4] = [|u| u.ticks, |u| u.memory, |u| u.swap, |u| u.disk];
+    for measure in measures {
+        let mut order: Vec<usize> = (0..all.len())
+            .filter(|&i| measure(&all[i].1.0) > 0)
+            .collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(measure(&all[i].1.0)));
         kept.extend(order.into_iter().take(TOP));
     }
     let seconds = u64::try_from(seconds).unwrap_or(1).max(1);
     let list = kept
         .into_iter()
         .map(|i| {
-            let ((path, unit), (ran, memory, count)) = &all[i];
+            let ((path, unit), (used, count)) = &all[i];
             #[allow(clippy::cast_precision_loss)]
-            let share = (ran * 10 / seconds) as f64 / 10.0;
-            json!([path, share, memory, count, unit])
+            let share = (used.ticks * 10 / seconds) as f64 / 10.0;
+            let disk = used.disk / seconds;
+            json!([path, share, used.memory, count, unit, used.swap, disk])
         })
         .collect();
     (list, seen)
@@ -160,7 +186,7 @@ fn gather(
 pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
     let last = store
         .get(KEY)
-        .and_then(|t| serde_json::from_str::<(i64, BTreeMap<u32, u64>)>(&t).ok());
+        .and_then(|t| serde_json::from_str::<(i64, Counters)>(&t).ok());
     if last
         .as_ref()
         .is_some_and(|(at, _)| (0..30).contains(&(env.now - at)))
@@ -171,7 +197,7 @@ pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
         Some((at, before)) if (1..=900).contains(&(env.now - at)) => (env.now - at, Some(before)),
         _ => (0, None),
     };
-    let none = BTreeMap::new();
+    let none = Counters::new();
     let (minute, seen) = gather(env, before.as_ref().unwrap_or(&none), seconds);
     store.put(
         KEY,
@@ -243,7 +269,7 @@ mod tests {
         let kept = fs::read_to_string(old.join("3600000.json")).unwrap();
         assert_eq!(
             kept,
-            format!("[[{},[[\"[srv]\",10.0,4096,1,\"app\"]]]]", now + 60)
+            format!("[[{},[[\"[srv]\",10.0,4096,1,\"app\",0,0]]]]", now + 60)
         );
         assert!(!old.join("0.json").exists());
     }

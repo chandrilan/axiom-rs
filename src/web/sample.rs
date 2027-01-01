@@ -5,7 +5,7 @@
 use super::store::Store;
 use super::{Env, stacks::Found};
 use crate::error::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -110,11 +110,19 @@ pub(super) fn rates(
     seconds: f64,
 ) -> Vec<(String, f64)> {
     // A counter that is smaller now started again (boot). A service that was
-    // not there before began at zero.
-    let units = old.keys().any(|k| k.starts_with("u."));
+    // not there before began at zero; a kind of counter that was not read
+    // before, as after an update, did not.
+    let known: BTreeSet<&str> = old
+        .keys()
+        .filter_map(|k| k.split_once(':'))
+        .map(|(kind, _)| kind)
+        .collect();
     let step = |key: &str| {
         let before = old.get(key).copied();
-        let before = before.or_else(|| (units && key.starts_with("u.")).then_some(0));
+        let before = before.or_else(|| {
+            let (kind, _) = key.split_once(':')?;
+            (kind.starts_with("u.") && known.contains(kind)).then_some(0)
+        });
         Some(real(new.get(key)?.checked_sub(before?)?))
     };
     let mut found = Vec::new();
@@ -151,6 +159,10 @@ pub(super) fn rates(
                 if percent >= UNIT_LEAST.0 {
                     found.push((key.clone(), percent));
                 }
+            } else if key.starts_with("u.io:") {
+                if value >= 1.0 {
+                    found.push((key.clone(), value / seconds));
+                }
             } else if ["c.io:", "c.net:", "c.rx:", "c.tx:"]
                 .iter()
                 .any(|p| key.starts_with(p))
@@ -161,18 +173,22 @@ pub(super) fn rates(
             }
         }
     }
-    // Of a container what it waited for most: processor, memory or disks.
-    let mut most: BTreeMap<&str, f64> = BTreeMap::new();
-    for key in new.keys() {
-        if let Some(rest) = key.strip_prefix("c.psi.")
-            && let Some((_, name)) = rest.split_once(':')
-            && let Some(value) = step(key)
-        {
-            let so_far = most.entry(name).or_default();
-            *so_far = so_far.max(percent_waited(value, seconds));
+    // Of a container or service what it waited for most: processor, memory or
+    // disks. A service that hardly waited gets no value.
+    for (of, least) in [("c.psi", 0.0), ("u.psi", UNIT_LEAST.0)] {
+        let mut most: BTreeMap<&str, f64> = BTreeMap::new();
+        for key in new.keys() {
+            if let Some(rest) = key.strip_prefix(of).and_then(|k| k.strip_prefix('.'))
+                && let Some((_, name)) = rest.split_once(':')
+                && let Some(value) = step(key)
+            {
+                let so_far = most.entry(name).or_default();
+                *so_far = so_far.max(percent_waited(value, seconds));
+            }
         }
+        let waited = most.into_iter().filter(|(_, v)| *v >= least);
+        found.extend(waited.map(|(n, v)| (format!("{of}:{n}"), v)));
     }
-    found.extend(most.into_iter().map(|(n, v)| (format!("c.psi:{n}"), v)));
     found.extend(volume_rates(old, new, seconds));
     found
 }
@@ -479,16 +495,7 @@ pub(super) fn containers<'a>(
         if let Some(swapped) = number("memory.swap.current") {
             values.push((format!("c.swap:{name}"), real(swapped)));
         }
-        let io = text(&group.join("io.stat"));
-        if !io.is_empty() {
-            let bytes: u64 = io
-                .split_whitespace()
-                .filter_map(|f| {
-                    f.strip_prefix("rbytes=")
-                        .or_else(|| f.strip_prefix("wbytes="))
-                })
-                .filter_map(|v| v.parse::<u64>().ok())
-                .sum();
+        if let Some(bytes) = io_bytes(&group) {
             counters.insert(format!("c.io:{name}"), bytes);
         }
         // A container on the network of the host has no counters of its own.
@@ -525,57 +532,18 @@ pub(super) fn containers<'a>(
     values
 }
 
-/// So many processes are kept each minute.
-const TOP: usize = 5;
-
-/// Name of a program → processor time in hundredths of a second, and memory in
-/// bytes.
-type Programs = BTreeMap<String, (u64, u64)>;
-
-/// What every program uses. Only the name the kernel holds, never the
-/// arguments.
-pub fn programs(root: &Path) -> Programs {
-    let mut found = Programs::new();
-    for entry in fs::read_dir(root.join("proc"))
-        .into_iter()
-        .flatten()
-        .filter_map(std::result::Result::ok)
-    {
-        if !entry
-            .file_name()
-            .to_string_lossy()
-            .bytes()
-            .all(|b| b.is_ascii_digit())
-        {
-            continue;
-        }
-        let stat = text(&entry.path().join("stat"));
-        // `12 (a name) S 1 …`: the name may hold spaces and brackets.
-        let Some((head, rest)) = stat.rsplit_once(')') else {
-            continue;
-        };
-        let Some((_, name)) = head.split_once('(') else {
-            continue;
-        };
-        let fields: Vec<&str> = rest.split_whitespace().collect();
-        let ticks = |at: usize| {
-            fields
-                .get(at)
-                .and_then(|v| v.parse::<u64>().ok())
-                .unwrap_or(0)
-        };
-        let memory = text(&entry.path().join("status"))
-            .lines()
-            .find_map(|l| l.strip_prefix("VmRSS:"))
-            .and_then(|v| v.split_whitespace().next()?.parse::<u64>().ok())
-            .unwrap_or(0);
-        // A number at the end says which of the same worker it is.
-        let name = name.split('/').next().unwrap_or(name).to_owned();
-        let of = found.entry(name).or_default();
-        of.0 += ticks(11) + ticks(12);
-        of.1 += memory * 1024;
-    }
-    found
+/// What the group read and wrote, if the system counts it.
+fn io_bytes(group: &Path) -> Option<u64> {
+    let io = text(&group.join("io.stat"));
+    (!io.is_empty()).then(|| {
+        io.split_whitespace()
+            .filter_map(|f| {
+                f.strip_prefix("rbytes=")
+                    .or_else(|| f.strip_prefix("wbytes="))
+            })
+            .filter_map(|v| v.parse::<u64>().ok())
+            .sum()
+    })
 }
 
 /// A service or session of the host under `dir` with its cgroup, containers
@@ -605,7 +573,7 @@ fn units_in(dir: &Path, found: &mut Vec<(String, std::path::PathBuf)>) {
 
 /// The name of a unit as the page shows it: without its kind, and units that
 /// are started anew each time under one name.
-fn unit_name(unit: &str) -> String {
+pub(super) fn unit_name(unit: &str) -> String {
     let name = unit
         .strip_suffix(".service")
         .or_else(|| unit.strip_suffix(".scope"))
@@ -628,9 +596,9 @@ fn unit_name(unit: &str) -> String {
         .collect()
 }
 
-/// The processor time and memory of every service of the host (V-524), from
-/// its cgroup: nothing is missed that started and ended within it. Counters
-/// (`u.cpu:`) go to `counters`, the memory of now is returned.
+/// What every service of the host takes (V-524), from its cgroup: nothing is
+/// missed that started and ended within it. Counters (processor, disks,
+/// waiting) go to `counters`, memory and swap of now are returned.
 pub(super) fn units(root: &Path, counters: &mut BTreeMap<String, u64>) -> Vec<(String, f64)> {
     let mut found = Vec::new();
     units_in(&root.join("sys/fs/cgroup"), &mut found);
@@ -649,18 +617,27 @@ pub(super) fn units(root: &Path, counters: &mut BTreeMap<String, u64>) -> Vec<(S
             let idle = field("memory.stat", "inactive_file").unwrap_or(0);
             *memory.entry(format!("u.mem:{name}")).or_default() += used.saturating_sub(idle);
         }
+        if let Ok(swapped) = text(&group.join("memory.swap.current"))
+            .trim()
+            .parse::<u64>()
+            && swapped > 0
+        {
+            *memory.entry(format!("u.swap:{name}")).or_default() += swapped;
+        }
+        if let Some(bytes) = io_bytes(&group) {
+            *counters.entry(format!("u.io:{name}")).or_default() += bytes;
+        }
+        for (kind, _) in PRESSURES {
+            if let Some(time) = waited(&group.join(format!("{kind}.pressure"))) {
+                *counters.entry(format!("u.psi.{kind}:{name}")).or_default() += time;
+            }
+        }
     }
     memory.into_iter().map(|(k, v)| (k, real(v))).collect()
 }
 
 /// So little is not worth a line: percent of one core, and bytes of memory.
 pub(super) const UNIT_LEAST: (f64, f64) = (0.05, 10_485_760.0);
-
-/// The largest of the programs of this minute.
-fn top(mut list: Vec<(String, f64)>) -> impl Iterator<Item = (String, f64)> {
-    list.sort_by(|a, b| b.1.total_cmp(&a.1));
-    list.into_iter().take(TOP).filter(|(_, v)| *v > 0.0)
-}
 
 /// Processor and memory per project, for the map and the lists.
 fn projects(values: &[(String, f64)], found: &Found) -> Vec<(String, f64)> {
@@ -730,15 +707,7 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         .filter(|(_, d)| d.pid > 0)
         .map(|(n, d)| (n.as_str(), d.pid, d.host_network));
     values.extend(containers(root, running, &mut new, &mut Groups::new()));
-    // `p.` is every program, `u.` the services of the host.
-    let all = programs(root);
-    let memory_of = all
-        .iter()
-        .map(|(n, (_, m))| (format!("p.mem:{n}"), real(*m)));
-    values.extend(top(memory_of.collect()));
-    for (name, (ticks, _)) in &all {
-        new.insert(format!("proc.{name}"), *ticks);
-    }
+    // `u.` are the services of the host.
     values.extend(
         units(root, &mut new)
             .into_iter()
@@ -753,14 +722,6 @@ pub fn record(env: &Env<'_>, store: &Store, found: &Found) -> Result<()> {
         && (1..=900).contains(&seconds)
     {
         values.extend(rates(&old, &new, f64::from(seconds)));
-        // Percent of one core; a program whose processes ended counts less
-        // than before and is left out.
-        let busy = new.iter().filter_map(|(k, v)| {
-            let name = k.strip_prefix("proc.")?;
-            let ran = v.checked_sub(*old.get(k)?)?;
-            Some((format!("p.cpu:{name}"), real(ran) / f64::from(seconds)))
-        });
-        values.extend(top(busy.collect()));
     }
     store.put(
         "counters",
@@ -948,32 +909,6 @@ mod tests {
             ]
         );
         assert!(rates(&new, &old, 60.0).is_empty());
-    }
-
-    #[test]
-    fn programs_are_summed_by_name_and_never_show_arguments() {
-        let dir = tempfile::tempdir().unwrap();
-        for (pid, name, ticks, kib) in [
-            (1, "nginx", 5, 100),
-            (2, "nginx", 7, 200),
-            (3, "a b)", 1, 0),
-        ] {
-            let proc_ = dir.path().join(format!("proc/{pid}"));
-            fs::create_dir_all(&proc_).unwrap();
-            fs::write(
-                proc_.join("stat"),
-                format!("{pid} ({name}) S 1 1 1 0 -1 0 0 0 0 0 {ticks} 1 0 0"),
-            )
-            .unwrap();
-            fs::write(
-                proc_.join("status"),
-                format!("Name:\t{name}\nVmRSS:\t{kib} kB\n"),
-            )
-            .unwrap();
-        }
-        let found = programs(dir.path());
-        assert_eq!(found["nginx"], (14, 307_200));
-        assert_eq!(found["a b)"], (2, 0));
     }
 
     #[test]
