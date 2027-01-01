@@ -4,6 +4,16 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** writing the cockpit page is its own line among the services on the host, apart from the tick (V-768).
+
+### Fixed
+- **Web:** the note about the backup takes the time the services really stood still, not the whole backup.
+- **Web:** a share of nearly all data is no longer rounded up to 100 %.
+
 ## 0.62.0 (2027-01-01)
 
 ### Before the update

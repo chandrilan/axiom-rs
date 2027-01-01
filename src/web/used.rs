@@ -57,12 +57,16 @@ pub(super) fn counters(paths: &Paths, counters: &mut BTreeMap<String, u64>) {
         return;
     };
     let mut sums: BTreeMap<&str, u64> = BTreeMap::new();
+    // V-768: the cockpit page runs in the unit of the timer, but is its own line.
+    let page = format!("used.{}.web", UNITS[1]);
     for entry in entries.flatten() {
         let name = entry.file_name();
-        let Some(unit) = name
-            .to_str()
-            .and_then(|n| UNITS.iter().find(|u| n.starts_with(&format!("used.{u}."))))
-        else {
+        let Some(unit) = name.to_str().and_then(|n| {
+            if n == page {
+                return Some(&"axiom-web");
+            }
+            UNITS.iter().find(|u| n.starts_with(&format!("used.{u}.")))
+        }) else {
             continue;
         };
         if let Some(ticks) = fs::read_to_string(entry.path())
@@ -97,7 +101,8 @@ mod tests {
         report(&b.paths, &args("tick"));
         let mut found = BTreeMap::from([("u.cpu:axiom-tick".to_owned(), 5)]);
         counters(&b.paths, &mut found);
-        assert_eq!(found["u.cpu:axiom-tick"], 3 * 460 * 10_000);
+        assert_eq!(found["u.cpu:axiom-tick"], 460 * 10_000);
+        assert_eq!(found["u.cpu:axiom-web"], 2 * 460 * 10_000);
         // By hand, in a session of a user: nothing is counted.
         b.write("proc/self/cgroup", "0::/user.slice/session-1.scope\n");
         report(&b.paths, &args("monitor"));

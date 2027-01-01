@@ -551,20 +551,28 @@ const traffic = () => {
 // ---- conclusions
 // Days until a disk is full, from AXIOM: the same number that raises its alert.
 const fullIn = id => D.disks.find(d => d.id === id)?.full_in ?? null;
+// Nearly all is not all: 99.7 % is not said as 100 %.
+const share = p => p < 99.5 || p >= 100 ? String(Math.round(p)) : fix(Math.min(99.9, p), 1);
+// The backup disturbs while the services stand still, not for all it takes:
+// from the first that went away to the last that came back.
+const stood = (a, b) => {
+  const moved = (D.stops || []).filter(x => x[0] >= a && x[0] <= b), down = moved.filter(x => x[1] === 'stop').map(x => x[0]), up = moved.filter(x => x[1] === 'start').map(x => x[0]);
+  return down.length && up.length && Math.max(...up) > Math.min(...down) ? [Math.min(...down), Math.max(...up)] : null;
+};
 const conclusions = () => {
   const T = D.traffic, out = [];
   if (T?.bins.length > 200) {
     const work = D.nights.filter(x => /backup/.test(x[1]) && x[4] > T.start && x[4] - x[3] > 60);
     if (work.length) {
-      const a = Math.min(...work.map(x => x[3])), len = Math.max(...work.map(x => x[4])) - a, k = Math.max(1, Math.ceil(len / T.bin)), M = new Map(T.bins.map(b => [b[0], b]));
+      const first = Math.min(...work.map(x => x[3])), last = Math.max(...work.map(x => x[4])), off = stood(first, last), [a, b] = off || [first, last], len = b - a, k = Math.max(1, Math.ceil((a % T.bin + len) / T.bin)), M = new Map(T.bins.map(b => [b[0], b]));
       const people = t => { let n = 0, bad = 0; for (let i = 0; i < k; i++) { const b = M.get(t + i * T.bin); if (b) { n += b[3]; bad += b[4] } } return [n, bad] }, from = a - a % T.bin, mine = people(from);
       const usualBad = sum(T.bins, b => b[4]) / (sum(T.bins, b => b[3]) || 1); let best = [Infinity, 0]; for (let i = 0; i + k <= 288; i++) { const t = T.start + i * T.bin, o = new Date(t * 1000).getHours(); if (o >= 7 && o < 22) continue; const n = people(t)[0]; if (n < best[0]) best = [n, t] }
-      out.push([mine[1] / (mine[0] || 1) > 2 * usualBad && mine[1] > 5 ? tr`During the backup ${num(mine[1])} requests of people failed` : 'The backup disturbed nobody more than usual', tr`${num(mine[0])} requests of people and their apps fell into the ${long(len)} of the backup, ${fix(mine[1] / (mine[0] || 1) * 100, 1)} % of them failed (whole day ${fix(usualBad * 100, 1)} %).` + (best[0] < mine[0] * .7 ? ' ' + tr`The same time from ${clock(best[1])} had ${num(best[0])}.` : ' ' + tr('No time of the night was clearly quieter.')), 'Access logs and nightly run']);
+      out.push([mine[1] / (mine[0] || 1) > 2 * usualBad && mine[1] > 5 ? tr`During the backup ${num(mine[1])} requests of people failed` : 'The backup disturbed nobody more than usual', (off ? tr`The services stood still for ${long(len)}. ${num(mine[0])} requests of people and their apps fell into the ${long(k * T.bin)} around that, ${fix(mine[1] / (mine[0] || 1) * 100, 1)} % of them failed (whole day ${fix(usualBad * 100, 1)} %).` : tr`${num(mine[0])} requests of people and their apps fell into the ${long(len)} of the backup, ${fix(mine[1] / (mine[0] || 1) * 100, 1)} % of them failed (whole day ${fix(usualBad * 100, 1)} %).`) + (best[0] < mine[0] * .7 ? ' ' + tr`The same time from ${clock(best[1])} had ${num(best[0])}.` : ' ' + tr('No time of the night was clearly quieter.')), 'Access logs and nightly run']);
     }
     const scans = sum(T.flows.filter(f => f[0] === 'scanner'), f => f[3]), g = T.guests[0];
     if (g && scans > 20) out.push([tr`${num(scans)} attempts to find a weak spot`, tr`${g[0]} alone sent ${num(g[1])} requests between ${stamp(g[2])} and ${stamp(g[3])}.` + ' ' + (g[5] ? tr`${num(g[5])} of them got a normal answer, worth a look.` : tr('None of them got a normal answer.')), 'Access logs']);
     const by = Object.entries(T.flows.reduce((m, f) => (m[f[2]] = (m[f[2]] || 0) + f[4], m), {})).sort((x, y) => y[1] - x[1])[0], tot = sum(T.flows, f => f[4]), hrs = Array(24).fill(0); for (const b of T.bins) hrs[new Date(b[0] * 1000).getHours()] += b[1];
-    out.push([tr`${nice(by[0])} sends ${Math.round(by[1] / (tot || 1) * 100)} % of all data`, tr`${size(by[1])} of ${size(tot)} in 24 hours. The busiest hour began at ${String(hrs.indexOf(Math.max(...hrs))).padStart(2, '0')}:00.`, 'Access logs']);
+    out.push([tr`${nice(by[0])} sends ${share(by[1] / (tot || 1) * 100)} % of all data`, tr`${size(by[1])} of ${size(tot)} in 24 hours. The busiest hour began at ${String(hrs.indexOf(Math.max(...hrs))).padStart(2, '0')}:00.`, 'Access logs']);
   }
   // Processor and slowest answers, quarter hour by quarter hour.
   if (T) {

@@ -587,7 +587,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, mode), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
       all && !every && (rest.length > 0 || folded) && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
       services.length > 0 && h('b', {}, tr('Services on the host')),
-      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('AXIOM: tick and web page') : jobName(name), x))),
+      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('AXIOM: tick') : name === 'axiom-web' ? tr('AXIOM: web page') : jobName(name), x))),
     ].filter(Boolean));
   };
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.

@@ -23,7 +23,6 @@ What no row below says. Delete an entry when it is done or decided.
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. Operator 2027-01-01: going back with the data and image of minutes before sounds sensible and should work cleanly, but needs tests and is not urgent. | later |
 | V-766 | Change | Nightly report | "Still open" names only findings that are new since the last report; older ones become one line with their number. | Operator 2027-01-02: the night message holds too much of it. Class of the fix for dismissed findings: a reminder that repeats unchanged is no news. | proposed |
 | V-767 | New | Web / Resources | Every process of the server with its real path, what it takes of the chart looked at, nothing left out; arguments are never shown. | Operator 2027-01-02. | approved |
-| V-768 | Change | Web / Resources | The processor time of writing the cockpit page is its own line, apart from the schedule (both run in the unit of the timer). | Operator 2027-01-02 asked why they are one. | proposed |
 
 ## Rejected
 
