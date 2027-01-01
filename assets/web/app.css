@@ -256,3 +256,6 @@ pre.behind{font-size:.75rem;white-space:pre-wrap;word-break:break-all;max-height
 }
 @media(min-width:641px){#resfind{display:none}}
 @media(max-width:640px){#respick{gap:2px}#resbar #respick button{min-width:28px;padding:0 7px}#resctl{column-gap:4px}#reszoom{gap:2px}#resfull{padding:0 7px}}
+/* Paged back there is a time and "Now": the arrows get a row of their own. */
+.pick button{white-space:nowrap}
+@media(max-width:640px){#resctl>#respick:has([data-k=respick-now]){grid-column:1/-1}}

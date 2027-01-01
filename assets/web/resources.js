@@ -526,7 +526,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const inside = added_(others), used = added_(split);
     const left = server && server.map((x, i) => x === null || x === undefined || !some[i] ? null : Math.max(0, x - used[i] - inside[i]));
     // At the bottom what no service accounts for, the kernel's part.
-    if (left) stack(left, mode === 'host' ? 'color-mix(in srgb, var(--gone) 55%, var(--needs))' : 'var(--gone)', tr(mode === 'host' ? 'Kernel and short-lived' : 'Host'), mode === 'host' ? 'kernel' : 'host', !fits(tr(mode === 'host' ? 'Kernel and short-lived' : 'Host'), mode));
+    if (left) stack(left, mode === 'host' ? 'color-mix(in srgb, var(--gone) 55%, var(--needs))' : 'var(--gone)', tr(mode === 'host' ? 'Kernel and unassigned' : 'Host'), mode === 'host' ? 'kernel' : 'host', !fits(tr(mode === 'host' ? 'Kernel and unassigned' : 'Host'), mode));
     // What hardly uses anything is drawn together, then the rest, the largest
     // on top.
     const total = sum(split, x => middle(x.line) || 0), small = split.filter(x => (middle(x.line) || 0) < total * .02 && !(q && fits(x.name, mode)));
@@ -889,7 +889,8 @@ const paint = () => {
       if (boxes.length && more.some(id => built.has(id))) boxes.at(-1).append(h('button', { class: 'rmore', 'data-detail': name, 'data-k': 'detail:' + name }, tr('Details') + ' ›'));
       return boxes;
     });
-  put('rescharts', kids.filter(Boolean), h('button', { class: 'rswitch', 'data-every': '', 'data-k': 'every' }, tr(every_chart ? 'Only the main charts' : 'All charts at once')));
+  // Paged to where nothing was measured, the page says so instead of being bare.
+  put('rescharts', !built.size && h('p', { class: 'dim' }, tr('Nothing was recorded at this time.')), kids.filter(Boolean), h('button', { class: 'rswitch', 'data-every': '', 'data-k': 'every' }, tr(every_chart ? 'Only the main charts' : 'All charts at once')));
   // The charts shown large are drawn a second time.
   const open = big.length > 0, large = open ? big.filter(id => built.has(id)).map(id => CHARTS.find(c => c[0] === id)).map(c => chart(v, c, true)).filter(Boolean) : [];
   $('bigview').hidden = !open;

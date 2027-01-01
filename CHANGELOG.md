@@ -4,6 +4,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** paged back, the time between the arrows of "Resources" no longer wraps and "Now" is no longer cut off; a time without values says so.
+- **Web:** the grey "Kernel and short-lived" of "Host" is now "Kernel and unassigned": for RAM it is no short-lived processes but what no container and service is charged for.
+
 ## 0.68.0 (2027-01-01)
 
 ### Before the update
