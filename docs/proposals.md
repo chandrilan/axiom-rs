@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-750.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-751.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -26,6 +26,7 @@ What no row below says. Delete an entry when it is done or decided.
 | V-746 | New | Backup | AXIOM reads from Immich's configuration when its integrity checks run and names them if they fall into the night's window (default: both 03:00). | Operator 2027-01-01: the checksum check runs daily at 03:00 for up to 1 h and saves its position only at its end; a night that stops Immich before that makes it start over at the same place, without anyone noticing. | open |
 | V-747 | New | Web / Storage | "In which night did it grow": on the storage page one bar per night with what was added or freed, per service; a tapped night lists the services and their folders with the most growth. From the nightly measurements that are kept already. | Operator 2027-01-01: wants to see what grew and in which night. Today only the last night is named (from 100 MB on), older nights only as a small line without dates; the backup page knows sizes per night only for all services together and for Nextcloud. | open |
 | V-748 | Change | Web / Backup | Where the Pi's fetch is shown, say what it consists of: new data of the night and data that "compact" only packed anew; and how much the repository grew or shrank net. | Operator 2027-01-01: the Pi fetched about 3.7 GB while the page named 932 MB as new; nothing explains the difference. | open |
+| V-750 | Change | Monthly report / Storage | The monthly report shows how full a disk is when it is sent (not the last night of the past month), with the date, the change over the month and, if it was clearly higher in between, the highest value and its night. | Operator 2027-01-01: the report named the system disk 72 % full (+26 points) while it was 33 % full when read. The report takes the last nightly measurement of the month, so one high night reads as the state. | open |
 
 ## Rejected
 
