@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-758.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-763.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -21,6 +21,11 @@ What no row below says. Delete an entry when it is done or decided.
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. Operator 2027-01-01: going back with the data and image of minutes before sounds sensible and should work cleanly, but needs tests and is not urgent. | later |
+| V-758 | Change | Web / Storage | The storage page drops the read and written curves per disk (they are under "Resources") and keeps the split by service. | Operator 2027-01-02, from the list of open points. | approved |
+| V-759 | New | Web / Resources | The log window of a container can show the last hour or 24 hours; "Copy" copies what is shown. | Operator 2027-01-02, from the list of open points. | approved |
+| V-760 | New | Web | "Copy" also on the output of AXIOM jobs. | Operator 2027-01-02, from the list of open points. | approved |
+| V-761 | New | Command / Web | Every long run says how far it is (space measurement first, then all others), and "axiom watch" shows it. | Operator 2027-01-02, from the list of open points. | approved |
+| V-762 | Change | All | Review of all pages and commands: doubled or similar things, order, what is not needed, the phone width. Clear small fixes are made, the rest is proposed. | Operator 2027-01-02, from the list of open points. | approved |
 
 ## Rejected
 
