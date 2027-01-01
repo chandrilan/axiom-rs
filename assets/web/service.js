@@ -101,10 +101,19 @@ const processes = by => {
   put('logprocs'); $('logcopy').textContent = tr('Copy');
   $('logdlg').showModal();
   tail = new EventSource('/gate/live/stream?logs=_host');
+  // The order holds for ten seconds and the load is smoothed: a list that
+  // sorts itself anew with every look cannot be read.
+  const load = new Map(); let order = [], sorted = 0;
   tail.addEventListener('procs', e => {
     const cores = near?.cores || 1, mem = by === 'mem';
-    const list = JSON.parse(e.data).p.sort((a, b) => mem ? b[2] - a[2] : (b[1] ?? 0) - (a[1] ?? 0) || b[2] - a[2]);
-    put('logprocs', h('ul', { class: 'rows procs' }, list.map(([path, share, bytes, count, unit]) => h('li', {}, h('span', {}, h('b', {}, text(path)), h('small', { class: 'dim' }, text([unit, count > 1 && `× ${count}`].filter(Boolean).join(' ')))), h('span', {}, mem ? ram(bytes) : share === null ? '…' : fix(share / cores, share / cores < 10 ? 1 : 0) + ' %')))));
+    const now = new Map(JSON.parse(e.data).p.map(p => [p[0] + ' ' + p[4], p]));
+    for (const [key, p] of now) if (p[1] !== null) load.set(key, load.has(key) ? load.get(key) * .7 + p[1] * .3 : p[1]);
+    const weight = key => mem ? now.get(key)[2] : load.get(key) ?? 0;
+    order = order.filter(key => now.has(key));
+    order.push(...[...now.keys()].filter(key => !order.includes(key)));
+    // The first two looks have no load yet.
+    if (Date.now() - sorted > 10000 || !load.size) { order.sort((a, b) => weight(b) - weight(a) || now.get(b)[2] - now.get(a)[2]); if (load.size) sorted = Date.now() }
+    put('logprocs', h('ul', { class: 'rows procs' }, order.map(key => { const [path, , bytes, count, unit] = now.get(key), share = load.get(key); return h('li', {}, h('span', {}, h('b', {}, text(path)), h('small', { class: 'dim' }, text([unitName(unit), count > 1 && `× ${count}`].filter(Boolean).join(' ')))), h('span', {}, mem ? ram(bytes) : share === undefined ? '…' : fix(share / cores, share / cores < 10 ? 1 : 0) + ' %')) })));
   });
   tail.onerror = () => { if (tail?.readyState === 2) put('logprocs', h('p', {}, tr('No answer. The second lock has to be open.'))) };
 };

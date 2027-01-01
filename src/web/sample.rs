@@ -619,7 +619,7 @@ fn unit_name(unit: &str) -> String {
     // A job of the schedule runs under its name, the time and the process:
     // every run would be a new service otherwise.
     let name = match name.strip_prefix("axiom-job-") {
-        Some(job) => job.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-'),
+        Some(_) => name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-'),
         None => name.trim_end_matches(|c: char| c.is_ascii_digit()),
     };
     name.trim_end_matches(['-', '@'])
@@ -809,7 +809,7 @@ mod tests {
     fn a_job_of_the_schedule_is_called_by_its_name() {
         assert_eq!(
             unit_name("axiom-job-storage-scrub-1798779600-4711.service"),
-            "storage-scrub"
+            "axiom-job-storage-scrub"
         );
         assert_eq!(unit_name("axiom-tick.service"), "axiom-tick");
     }

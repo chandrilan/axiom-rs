@@ -1,9 +1,13 @@
 // Resources (V-384): every curve of the server over one range, one cursor for
 // all of them, and below what the containers or projects take of it.
 'use strict';
-// A job of the schedule runs in a unit named after it, with the time and the
-// process behind: only the job says something.
-const jobName = name => name.replace(/^axiom-job-(.+?)(?:-\d+)+$/, '$1');
+// Everything of AXIOM is called the same way: 'AXIOM: what it does'. A job of
+// the schedule runs in a unit with the time and the process behind its name.
+const OWN = { tick: 'tick', web: 'web page', feed: 'live data', gate: 'second lock', count: 'traffic count', monitor: 'monitor' };
+const unitName = name => {
+  const own = name.match(/^axiom-(?:job-)?(.+?)(?:-\d+)*$/)?.[1];
+  return !own ? name : 'AXIOM: ' + (OWN[own] ? AX.ui.tr(OWN[own]) : own);
+};
 {
 const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice, stamp, long } = AX.ui;
 const RANGES = [['m1', '1 min'], ['m10', '10 min'], ['m30', '30 min'], ['hour', '1 h'], ['h6', '6 h'], ['h12', '12 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['quarter', '3 mo'], ['half', '6 mo'], ['year', '1 y'], ['all', 'All']];
@@ -589,7 +593,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, mode), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
       all && !every && (rest.length > 0 || folded) && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
       services.length > 0 && h('b', {}, tr('Services on the host')),
-      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('AXIOM: tick') : name === 'axiom-web' ? tr('AXIOM: web page') : jobName(name), x))),
+      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', unitName(name), x))),
       // V-767: every process with its path, behind the second lock.
     ].filter(Boolean));
   };
