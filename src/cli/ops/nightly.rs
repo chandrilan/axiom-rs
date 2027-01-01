@@ -115,11 +115,13 @@ pub(in crate::cli) fn status(
             .config
             .text("STORAGE_MOUNT")
             .unwrap_or(crate::pi::MOUNT),
-        pull_overdue: services
-            .config
-            .text("OFFSITE_PULL_OVERDUE_SECONDS")
-            .and_then(|v| v.parse().ok())
-            .or(Some(259_200)),
+        // As the monitor alerts.
+        pull_overdue: i64::try_from(
+            crate::monitor::Settings::from_config(&services.config)
+                .0
+                .offsite_pull_overdue,
+        )
+        .ok(),
     };
     let mut buffer = Vec::new();
     report.report(&schedule, &mut buffer);

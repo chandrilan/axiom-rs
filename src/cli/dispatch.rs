@@ -351,7 +351,7 @@ pub(super) fn recorded_command(words: &[&str]) -> Option<String> {
         ["nightly", ..] => "nightly".to_owned(),
         ["setup", ..] => "setup".to_owned(),
         ["backup", "run"] => "backup-run".to_owned(),
-        ["updates", "run"] => "updates-run".to_owned(),
+        ["updates", "run", ..] => "updates-run".to_owned(),
         ["reboot", "run", ..] if !words.contains(&"--test") => "reboot-run".to_owned(),
         ["reboot", "now"] => "reboot-now".to_owned(),
         ["poweroff"] => "poweroff".to_owned(),

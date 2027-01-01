@@ -318,8 +318,6 @@ pub(in crate::cli) fn health_run(
     }
 }
 
-/// `axiom updates run` on the Pi (V-089): the apt block of the server's updates
-/// on its own, for a machine without AIO and containers.
 /// `axiom versions [--refresh]` (V-093): what runs, what is newest.
 pub(in crate::cli) fn versions_command(
     services: &Services,
@@ -355,6 +353,8 @@ pub(in crate::cli) fn versions_command(
     let _ = write!(out, "{}", crate::versions::table(&rows));
 }
 
+/// `axiom updates run` on the Pi (V-089): the apt block of the server's updates
+/// on its own, for a machine without AIO and containers.
 pub(in crate::cli) fn apt_command(
     services: &Services,
     paths: &Paths,

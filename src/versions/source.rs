@@ -363,6 +363,8 @@ pub fn running(runner: &dyn Runner, paths: &Paths, component: &Component) -> Opt
 pub(crate) fn service_image(text: &str, service: &str) -> Option<String> {
     let mut inside = false;
     let mut in_services = false;
+    // How far the names of the services are indented: the first one says it.
+    let mut names = None;
     for line in text.lines() {
         let trimmed = line.trim_end();
         if trimmed.is_empty() || trimmed.trim_start().starts_with('#') {
@@ -372,8 +374,10 @@ pub(crate) fn service_image(text: &str, service: &str) -> Option<String> {
         if indent == 0 {
             in_services = trimmed.starts_with("services:");
             inside = false;
-        } else if in_services && indent <= 4 && trimmed.trim_start().ends_with(':') {
-            inside = trimmed.trim_start().trim_end_matches(':') == service;
+            names = None;
+        } else if in_services && indent <= *names.get_or_insert(indent) {
+            let name = trimmed.split('#').next().unwrap_or("").trim();
+            inside = name.strip_suffix(':') == Some(service);
         } else if inside && let Some(value) = trimmed.trim_start().strip_prefix("image:") {
             let value = value.split('#').next().unwrap_or("").trim();
             let value = value.trim_matches(|c| c == '"' || c == '\'');
@@ -393,6 +397,19 @@ mod tests {
     fn component(b: &Bench, text: &str) -> Component {
         b.write("etc/axiom/versions.d/x.toml", text);
         load(&b.paths).components.remove(0)
+    }
+
+    #[test]
+    fn the_image_of_a_service_is_found_behind_its_other_settings() {
+        for pad in ["  ", "    "] {
+            let text = "services:\n~db:\n~~image: postgres:17\n~app:\n~~environment:\n~~~A: b\n~~ports:\n~~~- 1:1\n~~image: ghcr.io/x/app:v1.2@sha256:00 # note\nvolumes:\n~app:\n".replace('~', pad);
+            assert_eq!(
+                service_image(&text, "app").as_deref(),
+                Some("ghcr.io/x/app:v1.2"),
+                "{text}"
+            );
+            assert_eq!(service_image(&text, "environment"), None);
+        }
     }
 
     #[test]

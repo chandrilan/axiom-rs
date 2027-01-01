@@ -20,6 +20,10 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Restore:** `axiom restore system` fills the new disk compressed, as the system was. Before, a system mounted with `compress=zstd` came back uncompressed and could fill a disk of the same size before it was done.
 - **Monitor:** the message about an endpoint of `healthcheck.urls` says what was expected ("below 400"), not "expected: ".
 - **Pi:** an all-clear that could only be delivered later no longer says "0 pulls in a row".
+- **Status:** `axiom status` marks a late pull after `OFFSITE_PULL_OVERDUE_SECONDS`, as the monitor does; before, it always took 3 days.
+- **Dry run:** `axiom backup run --dry-run` says so when the Borg repository is busy; before, it promised a start.
+- **History:** `axiom updates run --only …`/`--skip …` by hand is recorded like `axiom updates run`.
+- **Versions, monitor:** the image of a service is also found if a block such as `environment:` or `ports:` stands before `image:` in the Compose file.
 
 ### Internal
 - The page check also checks the translation of the explanations of "Host".

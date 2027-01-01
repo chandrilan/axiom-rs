@@ -678,7 +678,7 @@ pub fn entries_quiet(paths: &Paths, list: List, check_paths: bool) -> Result<Vec
     )
 }
 
-/// All four lists (`axiom check --config`). `check_targets` controls the
+/// All lists (`axiom check --config`). `check_targets` controls the
 /// existence check of the backup targets alone (boot recovery passes
 /// `false`). A machine that only holds the second copy has none of them; it
 /// runs this too, when `self-update` tries a new program.

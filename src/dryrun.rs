@@ -87,13 +87,15 @@ impl Command {
         )
     }
 
-    /// Whether the real run takes the exclusive AIO Borg repository lock.
+    /// Whether the real run takes the exclusive lock of the Borg repository.
     fn needs_aio_borg(self) -> bool {
         matches!(
             self,
-            Self::UpdatesRun {
-                kinds: crate::updates::Kinds { system: true, .. }
-            } | Self::RebootRun { .. }
+            Self::Backup
+                | Self::UpdatesRun {
+                    kinds: crate::updates::Kinds { system: true, .. }
+                }
+                | Self::RebootRun { .. }
                 | Self::AppsUpdate { .. }
                 | Self::AioBackup
                 | Self::Nightly
@@ -873,11 +875,16 @@ mod tests {
     }
 
     #[test]
-    fn a_busy_aio_repository_stops_only_the_commands_that_take_it() {
+    fn a_busy_repository_stops_only_the_commands_that_take_it() {
         let mut facts = Facts::quiet();
         facts.aio_borg_free = Some(false);
         facts.compose = Some(listed(&["/opt/docker/a/compose.yml"]));
-        assert!(build(Command::Backup, &facts).passed());
+        let containers = crate::updates::Kinds {
+            system: false,
+            containers: true,
+        };
+        assert!(build(updates(containers), &facts).passed());
+        assert!(!build(Command::Backup, &facts).passed());
         assert!(!build(Command::AioBackup, &facts).passed());
         assert!(!build(Command::RebootRun { test: false }, &facts).passed());
     }

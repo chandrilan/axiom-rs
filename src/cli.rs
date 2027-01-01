@@ -1030,6 +1030,8 @@ mod tests {
     fn only_manual_changing_commands_are_recorded_by_their_joined_words() {
         for (words, expected) in [
             (&["backup", "run"][..], Some("backup-run")),
+            (&["updates", "run", "--only", "system"], Some("updates-run")),
+            (&["updates", "run", "--dry-run"], None),
             (&["nightly", "--x"], Some("nightly")),
             (&["setup"], Some("setup")),
             (&["nightly", "--dry-run"], None),
