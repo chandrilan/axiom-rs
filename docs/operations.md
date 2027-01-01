@@ -350,7 +350,7 @@ sudo axiom check
 
 ## What happened just before a crash
 
-`axiom-feed` appends one line every ten seconds (the average since the line before; an open page gets values every three seconds, showing one minute every second) to `/var/lib/axiom/seconds/now.csv` (about twelve hours, the twelve before in `earlier.csv`): time (Unix seconds), processor %, RAM used, swap used, bytes read and written per second, load, network received and sent per second, percent of time waited for processor, RAM and disks; then per container `name=processor;RAM;swap;disk;network;waiting`.
+`axiom-feed` appends one line every ten seconds (the average since the line before; an open page gets values every three seconds, showing one minute every second) to `/var/lib/axiom/seconds/now.csv` (about twelve hours, the twelve before in `earlier.csv`): time (Unix seconds), processor %, RAM used, swap used, bytes read and written per second, load, network received and sent per second, percent of time waited for processor, RAM and disks; then per container `name=processor;RAM;swap;disk;network;waiting`, and per service of the host the same as `@name=…` (the network stays empty).
 
 ```bash
 sudo tail -n 120 /var/lib/axiom/seconds/now.csv
