@@ -83,33 +83,50 @@ const HELP = {
   ...Object.fromEntries(['io.system', 'io.data', 'io.backup'].map(id => [id, 'What this disk reads and writes per second. For a mirror both disks count: a write goes to both.'])),
   use: 'How full each disk is.',
   busy: 'The share of the time in which a disk had something to read or write. Near 100 % it is the bottleneck. Of a mirror the busier disk counts.',
-  iotime: 'The time all reads and writes took together, against the time that passed. Above 100 % several ran at once.',
-  queue: 'How many reads and writes were under way or waiting at once, on average.',
-  wait: 'How long one read or write takes, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
-  netc: 'What each container receives and sends, added up, also among the containers: the same data counts at both ends, so the sum is far more than what leaves the server.',
-  temp: 'The hottest sensor of the processor and of the disks.',
+  iotime: 'The time all reads and writes took together, against the time that passed. Above 100 % several ran at once. Of a mirror the busier disk counts.',
+  queue: 'How many reads and writes were under way or waiting at once, on average. Of a mirror the busier disk counts.',
+  wait: 'How long one read or write takes on average, with the queue before it. An SSD takes about 1 ms, a hard disk 10 to 20 ms; much more means it is overloaded or failing.',
+  netc: 'Containers on the network of the host are missing here: they have no values of their own.',
+  temp: 'The temperature of the processor as a whole and of the warmest disk. Single sensors inside them can be hotter: they are under "All sensors".',
   sensors: 'Every temperature sensor the hardware reports.',
   fans: 'Turns per minute of every fan the hardware reports.',
-  req: 'Requests to the reverse proxy, and how many of them failed.',
-  slow: '95 of 100 answers were faster than this.',
+  req: 'Requests to the reverse proxy in five minutes, and how many of them failed.',
+  slow: 'Within five minutes 95 of 100 answers were faster than this.',
 };
 // Added while the lines it speaks of are drawn: not under a split (V-726).
 const HELP_TOTAL = {
   cpu: '"Waiting for disks" is time in which a core had nothing to do but wait for a disk.',
   mem: '"Files kept in RAM" speeds up reading and is given back as soon as a program needs it: it counts as free.',
 };
-// Added to the explanation while the chart is split by container or project.
+// Both ways of the containers' network, or the one that is chosen.
+const HELP_WAY = {
+  net: 'What the containers receive and send, added up, also among each other: the same data counts at both ends, so the sum is far more than what leaves the server.',
+  rx: 'What the containers receive, also from each other.',
+  tx: 'What the containers send, also to each other.',
+};
+// Added to the explanation while the chart is split by container.
 const HELP_SPLIT = {
   cpu: 'Stacked: what each container uses; "Host" is what runs outside of containers.',
   mem: 'Stacked: what each container holds; "Host" is what runs outside of containers.',
   swap: 'Stacked: what each container has swapped out; "Host" is what runs outside of containers.',
-  psi: 'One line for each of the five that waited most.',
+  psi: 'One line for each of the five that waited most, with the longest of its three waits.',
   disk: 'Stacked: read and written of each container, added up.',
 };
+const HELP_PROJECT = {
+  cpu: 'Stacked: what each project uses; "Host" is what runs outside of containers.',
+  mem: 'Stacked: what each project holds; "Host" is what runs outside of containers.',
+  swap: 'Stacked: what each project has swapped out; "Host" is what runs outside of containers.',
+  psi: 'One line for each of the five projects that waited most; of each the container with the longest wait counts.',
+  disk: 'Stacked: read and written of each project, added up.',
+};
 const HELP_HOST = {
-  ...Object.fromEntries(['cpu', 'mem', 'swap'].map(id => [id, 'Stacked: what each service of the host uses, all containers together on top. The scale fits the host: the containers may reach beyond it.'])),
-  psi: 'One line for each of the five that waited most.',
-  disk: 'Stacked: read and written of each service of the host, added up.',
+  ...Object.fromEntries(['cpu', 'mem', 'swap'].map(id => [id, 'Stacked: what each service of the host uses, all containers together on top.'])),
+  psi: 'One line for each of the five that waited most, with the longest of its three waits.',
+  disk: 'Stacked: read and written of each service of the host, added up, all containers together on top.',
+};
+// Added where the containers may leave the picture.
+const HELP_SCALE = {
+  host: 'The scale fits the host: the containers may reach beyond it.',
 };
 // The charts whose explanation is open.
 const asked = new Set();
@@ -178,13 +195,20 @@ const moveTo = from => {
 
 // The chosen range as { start, step, n, avg, max }.
 const view = () => added(ranged());
+// So many seconds of a step have passed: the running one is not over, and its
+// average does not stand for the rest of it.
+const lasted = (v, i) => {
+  const now = Math.max(near?.at || 0, live.at(-1)?.[0] || 0, fineEnd());
+  return now ? Math.max(0, Math.min(v.step, now - v.start - i * v.step)) : v.step;
+};
+const amount = (v, line) => sum(line.map((x, i) => (x || 0) * lasted(v, i)), x => x);
 // The rates of the network, summed up from the first moment shown.
 const added = v => {
   if (!v) return v;
   for (const key of ['net.internet.in', 'net.internet.out', 'net.home.in', 'net.home.out']) {
     const line = v.avg[key]; if (!line || !known(line).length) continue;
     let all = 0;
-    v.avg['sum.' + key] = line.map(x => x === null || x === undefined ? null : all += x * v.step);
+    v.avg['sum.' + key] = line.map((x, i) => x === null || x === undefined ? null : all += x * lasted(v, i));
   }
   return v;
 };
@@ -450,7 +474,8 @@ const users = (v, k, group) => {
   for (const [key, line] of Object.entries(v.avg)) {
     if (!key.startsWith(prefix) || !known(line).length) continue;
     const container = key.slice(prefix.length), name = group === 'project' ? near.projects[container] || container : container, have = of.get(name);
-    of.set(name, have ? have.map((x, i) => line[i] === null ? x : (x || 0) + line[i]) : line);
+    // Times spent waiting cannot be added up: of a project the longest counts.
+    of.set(name, have ? have.map((x, i) => line[i] === null ? x : k === 'psi' ? Math.max(x || 0, line[i]) : (x || 0) + line[i]) : line);
   }
   // Processor of a container counts one core; of the server all of them.
   // What did not run used nothing then (V-665).
@@ -554,7 +579,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   if (!shown.length && !areas.length) return null;
   // What moved in the time shown, where the chart is of rates (V-712).
   if ((!note || note === server_only) && unit === rate) {
-    const moved = shown.map(l => { const of = (v.raw || v).avg[l[0]], some = of && known(of); return some?.length && `${tr(l[1])} ${size(sum(some, x => x) * (v.raw || v).step)}` }).filter(Boolean).join(' · ').replace(/^./, x => tr('In the time shown') + ': ' + x);
+    const moved = shown.map(l => { const of = (v.raw || v).avg[l[0]], some = of && known(of); return some?.length && `${tr(l[1])} ${size(amount(v.raw || v, of))}` }).filter(Boolean).join(' · ').replace(/^./, x => tr('In the time shown') + ': ' + x);
     note = [server_only, moved].filter(Boolean).join(' · ');
   }
   if (k && chosen) { const one = users(v, k, group_()).find(x => x.name === chosen); if (one) overlay = [one.line, label(chosen)]; }
@@ -592,7 +617,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const listed = listable && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Enlarge'), 'aria-label': tr('Enlarge') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : mode === 'host' ? HELP_HOST : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [id === 'netc' && HELP_WAY[shownWay], HELP[id], (!split.length ? HELP_TOTAL : { container: HELP_SPLIT, project: HELP_PROJECT, host: HELP_HOST }[mode])[id], host_top > 0 && !full_scale && HELP_SCALE.host].filter(Boolean).map(x => tr(x)).join(' ')), legend, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -673,7 +698,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const average = main ? middle(v.avg[main[0]]) : middle(areas[0].some.map((y, j) => y ? areas.at(-1).high[j] : null));
       foot.textContent = i !== null ? when(v, i) + (at.length ? ' · ' + at.join(', ') : '') : PAIRS.includes(id) && !areas.length
         // Enlarged, a disk also says what moved since the start (V-520).
-        ? [...shown.map(l => `${tr(l[1])}: ${tr`${size(sum(known(v.avg[l[0]]), x => x) * v.step)} in all`} · ${tr('Average')} ${text(middle(v.avg[l[0]]))} · ${tr('peak')} ${text(Math.max(...known(v.max[l[0]] || v.avg[l[0]])))}${large && near?.boot?.[l[0]] !== undefined && id.startsWith('io.') ? ' · ' + tr`since the start of the server ${size(near.boot[l[0]])}` : ''}`), id === 'net' && vpn(v)].filter(Boolean).join('\n')
+        ? [...shown.map(l => `${tr(l[1])}: ${tr`${size(amount(v, v.avg[l[0]]))} in all`} · ${tr('Average')} ${text(middle(v.avg[l[0]]))} · ${tr('peak')} ${text(Math.max(...known(v.max[l[0]] || v.avg[l[0]])))}${large && near?.boot?.[l[0]] !== undefined && id.startsWith('io.') ? ' · ' + tr`since the start of the server ${size(near.boot[l[0]])}` : ''}`), id === 'net' && vpn(v)].filter(Boolean).join('\n')
         : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
     };
   };
@@ -773,7 +798,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
 
 // The VPN in the time shown, as a line of its own that enters no sum (V-722).
 const vpn = v => {
-  const [got, sent] = ['net.vpn.in', 'net.vpn.out'].map(k => sum(known(v.avg[k] || []), x => x) * v.step);
+  const [got, sent] = ['net.vpn.in', 'net.vpn.out'].map(k => amount(v, v.avg[k] || []));
   return (got || sent) && tr`VPN, already counted here or in the home network: received ${size(got)} · sent out ${size(sent)}`;
 };
 
@@ -811,7 +836,7 @@ const choose = k => { span = k; cursor = null; zoom = 1; pick = 0; since = null;
 const dayButton = (value, day, label = date(day.getTime() / 1000)) => {
   const input = h('input', { type: 'date', tabindex: '-1', 'aria-hidden': 'true', value, on: { change: e => e.target.value && moveTo(new Date(e.target.value + 'T00:00:00').getTime() / 1000) } });
   const open = () => { try { input.showPicker() } catch { input.focus() } };
-  return h('span', { class: 'pick' }, h('button', { 'data-k': 'respick', 'aria-label': tr('Day'), on: { click: open } }, label), input);
+  return h('span', { class: 'pick' }, h('button', { 'data-k': 'respick', 'aria-label': `${tr('Day')}: ${label}`, on: { click: open } }, label), input);
 };
 // ‹ day › for the short ranges: one window back or on, or from a chosen day.
 const pager = () => {

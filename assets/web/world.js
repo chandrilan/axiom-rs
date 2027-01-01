@@ -2,16 +2,17 @@
 // moving picture at the top (V-340).
 'use strict';
 {
-const { h, s, put, num, fix, nice, tr, $, sum, color } = AX.ui;
-let shapes = null, asked = false, told = '', picked = '', what = 0, span = 'day';
+const { h, s, put, num, nice, tr, $, sum, clock, date } = AX.ui;
+let shapes = null, asked = false, told = null, picked = '', what = 0, span = 'day';
 const names = new Intl.DisplayNames([AX.lang], { type: 'region' });
 const land = c => { try { return c === 'home' ? tr('At home') : c ? names.of(c) : tr('Unknown') } catch { return c } };
 AX.land = land;
 const WHAT = [['Requests', 0, '--traffic'], ['Attack attempts', 2, '--bad'], ['Failed', 1, '--needs']];
 const world = async D => {
-  const W = D.traffic?.world; $('world').hidden = !W; if (!W) return;
+  const W = D.traffic?.world; $('world').hidden = !W || !shapes; if (!W) return;
   if (!shapes && !asked) { asked = true; try { shapes = await (await fetch('world.json')).json() } catch { asked = false } }
   if (!shapes) return;
+  $('world').hidden = AX.ui.view() !== 'traffic';
   const data = W[span], [, at, col] = WHAT[what], v = c => data[c]?.[at] || 0, top = Object.keys(data).filter(c => c && c !== 'home' && v(c)).sort((a, b) => v(b) - v(a)), most = v(top[0]) || 1;
   $('wh').textContent = top.length ? tr`${num(sum(top, c => v(c)))} from outside, most from ${land(top[0])}` : tr('Nobody from outside');
   put('wwhat', WHAT.map(([t], i) => h('button', { 'data-world': i, 'data-k': 'ww:' + i, 'aria-pressed': String(what === i) }, t)), [['day', '24 hours'], ['week', '7 days']].map(([k, t]) => h('button', { 'data-world': k, 'data-k': 'ww:' + k, 'aria-pressed': String(span === k) }, t)));
@@ -29,7 +30,7 @@ const detail = (D, data) => {
   const L = D.traffic.lands?.[span], x = L?.lands[picked], n = data[picked];
   if (!picked || !x || !n) return put('wland');
   const [, at, col] = WHAT[what], part = [0, 1, 2].indexOf(at), times = x.times.map(t => t[part]), top = Math.max(1, ...times);
-  const when = i => { const d = new Date((L.from + i * L.step) * 1000); return L.step < 86400 ? d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit' }) };
+  const when = i => (L.step < 86400 ? clock : date)(L.from + i * L.step);
   const best = times.indexOf(Math.max(...times));
   put('wland', h('div', { class: 'head' }, h('div', {}, h('h3', {}, land(picked)), h('p', { class: 'dim' }, tr`${num(n[0])} requests, ${num(n[3])} addresses, ${num(n[2])} attack attempts, ${num(n[1])} failed`)), h('button', { 'data-k': 'wc-close', on: { click: () => { picked = ''; world(AX.ui.data()) } } }, 'Close')),
     h('h3', { class: 'gap' }, 'When'),

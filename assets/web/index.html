@@ -54,7 +54,7 @@
 <div class="head"><div><h2 id="th">Traffic</h2><p>From the access logs: who came, what the answer was, and which service gave it. Select a name to follow only that. Bands are drawn by the square root, so that small ones stay visible.</p></div><div class="facts" id="tfacts"></div></div>
 <div class="chips" id="wins"></div>
 <div class="flowbox"><div class="rv"><canvas id="river" aria-hidden="true"></canvas><div id="rlab"></div></div><ul id="tail" aria-label="Latest requests"></ul></div>
-<details id="gwrap"><summary>What the groups mean</summary><ul class="rows" id="groups"></ul></details>
+<details><summary>What the groups mean</summary><ul class="rows" id="groups"></ul></details>
 <div><h3>How the services answered</h3><div class="scroll"><table class="cards"><thead><tr><th>Service</th><th>24 hours</th><th>Requests</th><th>Typical</th><th>Slowest 5&nbsp;%</th><th>Failed</th><th>Sent</th></tr></thead><tbody id="svcs"></tbody></table></div></div>
 <details id="amounts"><summary>Volume</summary><div class="chips" id="amview"></div>
 <div id="volwrap"><p class="dim" id="volcap"></p><div class="chips" id="volspan"></div><div class="chips" id="volside"></div><div class="scroll"><table><thead><tr><th>Service</th><th>Received</th><th>Sent out</th></tr></thead><tbody id="vols"></tbody></table></div></div>
@@ -67,13 +67,13 @@
 <section class="wrap" id="unusualw" data-v="traffic"><div class="head"><div><h2 id="unh"></h2><p>Hours of the last day with far more from outside than at the same time of day in the two weeks before.</p></div></div><ul class="rows" id="unlist"></ul></section>
 <section class="wrap" id="world" data-v="traffic"><div class="head"><div><h2 id="wh"></h2><p>By the lists of the address registries, which lie on the server. No address is looked up elsewhere.</p></div><div class="chips" id="wwhat"></div></div>
 <div class="box worldbox"><div><svg id="wmap" role="img" aria-label="Requests by country"></svg><p id="wtip" role="status"></p></div><ul id="wtop" class="ranks"></ul></div><div id="wland" class="box"></div></section>
-<section class="wrap" id="outw" data-v="traffic"><div class="head"><div><h2>Who talks to the outside</h2><p>Connections that began here, open at this moment, and the most at the same time in 24 hours.</p></div></div>
+<section class="wrap" data-v="traffic"><div class="head"><div><h2>Who talks to the outside</h2><p>Connections that began here, open at this moment, and the most at the same time in 24 hours.</p></div></div>
 <p id="onote" class="dim" hidden>The kernel does not show its table of connections, so only open TCP connections of the containers are counted, without DNS.</p><ul id="olist" class="rows"></ul></section>
 <section class="wrap" id="search" data-v="traffic"><div class="head"><div><h2>Search all requests</h2><p>Everything since the beginning, the newest first. Several words must all fit. Exactly: service:, status:, ip:, path:, device:, program:, from:, answer:. After 90 days addresses of strangers are shortened.</p></div></div>
 <form id="sform"><input id="sq" type="search" placeholder="status:502 nextcloud" aria-label="Search for" autocomplete="off"><label>from<input id="sfrom" type="date"></label><label>to<input id="sto" type="date"></label><button class="main">Search</button></form>
 <p id="sinfo" class="dim" role="status"></p><div class="scroll"><table class="found"><tbody id="sres"></tbody></table></div><button id="smore" hidden>Look further back</button></section>
-<section class="wrap" id="longt" data-v="traffic"><div class="head"><div><h2>Every day since the beginning</h2><p id="ltcap"></p></div><div class="chips" id="lts"></div></div><div class="box"><svg id="ltc" class="lchart" role="img" aria-label="Requests per day"></svg></div></section>
-<section class="wrap" id="guestw" data-v="traffic"><div class="head"><div><h2>Who looked for weak spots</h2></div></div><ul class="rows" id="guests"></ul></section>
+<section class="wrap" data-v="traffic"><div class="head"><div><h2>Every day since the beginning</h2><p id="ltcap"></p></div><div class="chips" id="lts"></div></div><div class="box"><svg id="ltc" class="lchart" role="img" aria-label="Requests per day"></svg></div></section>
+<section class="wrap" data-v="traffic"><div class="head"><div><h2>Who looked for weak spots</h2></div></div><ul class="rows" id="guests"></ul></section>
 <section class="wrap" id="poolsw" data-v="storage"><div class="head"><div><h2>Pools</h2><p>The file systems of Btrfs, one line each. Tap a pool to see its disks.</p></div></div><div id="pools"></div></section>
 <section class="wrap" id="storage" data-v="storage"><div class="head"><div><h2 id="sh">Storage</h2><p>Used space in percent, measured every night, with a forecast where a disk grows steadily.</p></div></div><div id="disks"></div></section>
 <section class="wrap" id="wherew" data-v="storage" hidden><div class="head"><div><h2>Where the space went</h2><p>For each Btrfs, from last night. Snapshots keep what was deleted until they expire. Allocated but in no file: blocks overwritten in part stay whole until the file is written anew, as "storage defrag" does.</p></div></div><div id="wherelist"></div></section>
