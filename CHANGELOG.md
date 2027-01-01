@@ -7,9 +7,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Before the update
 - Nothing to do.
 
+### Changed
+- **Web:** a map that became flat because the browser took its graphics away is drawn in space again at the next look at the page, at most twice per visit (V-782).
+- **Web:** in the light look, text in green, orange and red is darker and easier to read; points, lines and areas keep their colours (V-783).
+- **Web:** "Who talks to the outside" says the most connections at one moment over all countries, no longer the highest values of every country added up. For the hours before the update it knows only the highest of a single country (V-784).
+
 ### Fixed
 - **Web:** the map that falls back to the flat one no longer runs over what stands below it on a phone, and the wheel scrolls the page again.
 - **Web:** on a screen with fine pixels a slow device drew the map twice per picture after the first step down and never got the flat one. The map also rests while its next point is not due, drops points that were due while nobody saw it, fits new services and the edges of its plates into the picture, leaves Ctrl, Cmd and Alt shortcuts to the browser, and has a name for screen readers.
+- **Web:** on a phone, a finger that lands on a name of the map turns, zooms and scrolls as beside it; before, nothing happened, or the map turned instead of zooming. Names are easier to hit, and fewer of them are hidden.
 - **Web:** sums over a range ("added up", "In the time shown") count the running day or step only as far as it has passed; before, a day that had just begun counted whole.
 - **Web:** "Time spent waiting" of a project is that of its container that waited longest; before, its containers were added up, also beyond 100 %.
 - **Web:** explanations under "Resources" fit what is measured and the view shown: projects, one way of the network, containers on top of the host, mirrors (queue, time of reads and writes), temperature of whole devices, requests in five minutes.
@@ -17,7 +23,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** small things of the look: distance between a text and the choices below it, the field for the restart time, the sign for "did not run" and the status in the live log in the light look.
 
 ### Internal
-- The page check also loses the graphics of the map on a phone and looks at the flat one after it, and checks the translation of every explanation.
+- The page check also loses the graphics of the map on a phone and looks at the flat one after it, drags it by a name, and checks the translation of every explanation.
 - The release tries again when GitHub fails while it is published; before, one HTTP 500 cost the whole run.
 
 ## 0.69.0 (2027-01-01)

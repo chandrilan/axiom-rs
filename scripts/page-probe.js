@@ -52,8 +52,14 @@
     const wheel = () => taken(box, new win.WheelEvent('wheel', { deltaY: 1, bubbles: true, cancelable: true }));
     if (!canvas.getAttribute('aria-label')) bad.push('the map has no name');
     if (taken(canvas, new win.KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))) bad.push('the map takes the shortcuts of the browser');
-    canvas.setPointerCapture = () => {};
-    canvas.dispatchEvent(new win.PointerEvent('pointerdown', { pointerId: 1, bubbles: true }));
+    // A drag that begins on a name turns the map, and is no click on it.
+    const name = box.querySelector('.labels .mark:not(.back, .gone, [aria-pressed="true"])'), before = name.style.transform;
+    const finger = (kind, x) => name.dispatchEvent(new win.PointerEvent(kind, { pointerId: 1, pointerType: 'touch', clientX: x, clientY: 300, bubbles: true }));
+    finger('pointerdown', 100); finger('pointermove', 130); finger('pointermove', 190); finger('pointerup', 190);
+    name.dispatchEvent(new win.MouseEvent('click', { detail: 1, bubbles: true }));
+    await wait(1000);
+    if (name.style.transform === before) bad.push('a drag that begins on a name does not turn the map');
+    if (name.getAttribute('aria-pressed') === 'true') bad.push('the end of a drag counts as a click');
     if (!wheel()) bad.push('the wheel does not zoom the map after a click');
     canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
     for (let i = 0; i < 50 && box.className !== 'flat'; i++) await wait(100);
@@ -61,6 +67,9 @@
     if (wheel()) bad.push('the flat map swallows the wheel');
     const over = Math.max(...[...box.querySelectorAll('.zone')].map(z => z.getBoundingClientRect().bottom)) - box.getBoundingClientRect().bottom;
     if (over > 1) bad.push(`the flat map runs over what stands below it by ${Math.round(over)} px`);
+    // At the next look the map in space is tried again (V-782).
+    for (const page of ['#system', '#live']) { win.location.hash = page; await wait(500) }
+    if (box.className !== 'space') bad.push('the map in space does not come back at the next look');
   };
   const look = async () => {
     await wait(3000);

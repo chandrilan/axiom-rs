@@ -152,7 +152,7 @@ const create = (box, o) => {
         at = [x0 + .25 + (c + .5 + extra / 2) * column, y, mid + (r - (here - 1) / 2) * apart + (narrow || here < 4 ? 0 : (k % 2 - .5) * apart * .5)];
         add(n, at, n.mirror ? .34 : z === 'disk' ? .85 : narrow ? .56 : .72);
         // Upright, neighbours in a row are named one line apart.
-        nodes.at(-1).lift = narrow ? r % 2 * .8 : 0;
+        nodes.at(-1).lift = narrow ? r % 2 * 1.05 : 0;
         // A mirror is its two disks, side by side on a step of their own
         // around the place of the volume, which itself is only their name.
         const twins = list.filter(m => m.of === n.id);
@@ -265,18 +265,25 @@ const create = (box, o) => {
   const ended = new AbortController();
   const fingers = new Map(); let moved = 0, span = 0, armed = false;
   const place = e => { const r = canvas.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] };
-  canvas.addEventListener('pointerdown', e => { fingers.set(e.pointerId, place(e)); moved = 0; span = 0; armed = true; canvas.setPointerCapture(e.pointerId) });
-  canvas.addEventListener('pointermove', e => {
+  // The names lie over the map: a drag may begin on one of them. Until it is a
+  // drag the pointer stays with the name, or its click would be lost.
+  const listen = (kind, what) => box.addEventListener(kind, what, { signal: ended.signal });
+  const hold = id => { if (!canvas.hasPointerCapture(id)) try { canvas.setPointerCapture(id) } catch { /* the finger is gone */ } };
+  listen('pointerdown', e => { fingers.set(e.pointerId, place(e)); moved = 0; span = 0; armed = true; if (e.target === canvas) hold(e.pointerId) });
+  listen('pointermove', e => {
     const was = fingers.get(e.pointerId), now = place(e);
-    if (!was) { canvas.style.cursor = pick(...now) ? 'pointer' : 'grab'; return }
+    if (!was) { if (e.target === canvas) canvas.style.cursor = pick(...now) ? 'pointer' : 'grab'; return }
     const dx = now[0] - was[0], dy = now[1] - was[1]; moved += Math.abs(dx) + Math.abs(dy); fingers.set(e.pointerId, now);
+    if (moved < 6 && fingers.size === 1 && e.target !== canvas) return;
+    hold(e.pointerId);
     if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]); if (span) toward(span / d, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]); span = d; move(dx / 2, dy / 2) }
     else if (e.buttons & 6 || e.shiftKey) move(dx, dy); // Up and down with one finger belongs to the page, except in full screen.
     else turn(dx, e.pointerType === 'touch' && !document.fullscreenElement ? 0 : dy);
   });
-  const up = e => { if (e.type === 'pointerup' && fingers.size === 1 && moved < 6) { const id = pick(...place(e)); if (id) o.pick(id) } fingers.delete(e.pointerId); span = 0 };
-  canvas.addEventListener('pointerup', up); canvas.addEventListener('pointercancel', up);
-  canvas.addEventListener('contextmenu', e => e.preventDefault());
+  const up = e => { if (e.type === 'pointerup' && fingers.size === 1 && moved < 6 && e.target === canvas) { const id = pick(...place(e)); if (id) o.pick(id) } fingers.delete(e.pointerId); span = 0 };
+  listen('pointerup', up); listen('pointercancel', up); listen('contextmenu', e => e.preventDefault());
+  // The end of a drag is no click on the name it began on.
+  box.addEventListener('click', e => { if (moved >= 6 && e.detail) e.stopPropagation() }, { capture: true, signal: ended.signal });
   canvas.addEventListener('dblclick', e => { const id = pick(...place(e)); if (id) fly(id); else reset() });
   // The wheel belongs to the page until somebody clicked into the scene.
   box.addEventListener('wheel', e => { if (!armed && !e.ctrlKey && !document.fullscreenElement) return; e.preventDefault(); toward(Math.exp(clamp(e.deltaY, -120, 120) * .0022), place(e)) }, { passive: false, signal: ended.signal });
@@ -378,7 +385,7 @@ const create = (box, o) => {
   ratio = Math.min(2, devicePixelRatio || 1);
   const ro = new ResizeObserver(() => { for (const m of marks) m.w = m.t = undefined; resize() }); ro.observe(box);
   const io = new IntersectionObserver(e => { visible = e[0].isIntersecting; if (visible) wake() }); io.observe(box);
-  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!dead) { stop(); o.weak() } });
+  canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); if (!dead) { stop(); o.weak(true) } });
   W = box.clientWidth || 1; H = box.clientHeight || 1; canvas.width = W * ratio; canvas.height = H * ratio;
   targets();
   colors();

@@ -197,6 +197,10 @@ const shape = () => {
 const symbol = n => s('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' }, ICON[icon(n)].map(d => s('path', { d })));
 // In space where the device can do it, flat otherwise or on request.
 let scene = null, flat = calmed(), played = 0, lastPlayed = 0;
+// V-782: a lost graphics context (`gone`) is tried again at the next look at
+// the page, twice per visit; a device that is too slow stays flat.
+let gone = false, tries = 0;
+const again = () => { if (gone && tries < 2 && view === 'live' && !document.hidden) { gone = false; tries++; flat = false; return true } return false };
 const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
 // Grey: stopped by a run, or the machine is about to go down.
 const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
@@ -215,7 +219,7 @@ const space = zones => {
   if (flat || !$('map').clientWidth) return false;
   if (!scene) {
     $('map').className = 'space';
-    try { scene = AXScene.create($('map'), { name: tr('Map of the services. Arrow keys turn it, + and - zoom, W A S D walk, Home shows all of it.'), label: nodeButton, pick: id => pick(id), calm: calmed(), redraw: () => setTimeout(drawMap), weak: () => { scene = null; flat = true; drawMap() } }) } catch (e) { console.error(e) }
+    try { scene = AXScene.create($('map'), { name: tr('Map of the services. Arrow keys turn it, + and - zoom, W A S D walk, Home shows all of it.'), label: nodeButton, pick: id => pick(id), calm: calmed(), redraw: () => setTimeout(drawMap), weak: lost_ => { scene = null; flat = true; gone = !!lost_; drawMap(); if (gone && Date.now() - visible < 3000) setTimeout(() => { if (again()) drawMap() }, 1000) } }) } catch (e) { console.error(e) }
     if (!scene) { flat = true; return false }
     played = 0;
   }
@@ -895,8 +899,9 @@ const startPage = () => {
   if (D.start && !chosenStart) { $('start').value = D.start; keep('axiom-start', D.start) }
 };
 const show = () => {
+  const was = view;
   // #live/nextcloud opens the overview with this service.
-  const [asked, id] = location.hash.slice(1).split('/'), v = OLD[asked] || asked || $('start').value; view = VIEWS.includes(v) ? v : 'live';
+  const [asked, id] = location.hash.slice(1).split('/'), v = OLD[asked] || asked || $('start').value; view = VIEWS.includes(v) ? v : 'live'; if (was !== view) again();
   for (const e of document.querySelectorAll('[data-v]')) e.hidden = e.dataset.v !== view;
   for (const a of document.querySelectorAll('nav a')) if (a.hash === '#' + view) { a.setAttribute('aria-current', 'page'); $('navbtn').textContent = a.textContent; pages(false); a.scrollIntoView({ block: 'nearest', inline: 'nearest' }) } else a.removeAttribute('aria-current');
   if (D) { if (id && N.some(n => n.id === id)) sel = id; headline(); paintView() }
@@ -966,5 +971,5 @@ const fetchData = async () => {
   age();
 };
 wake(); load().then(hurry); setInterval(() => document.hidden || load(), 15000); setInterval(age, 5000);
-document.addEventListener('visibilitychange', () => { if (!document.hidden) { visible = Date.now(); wake(); load().then(hurry) } });
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { visible = Date.now(); if (again() && D) drawMap(); wake(); load().then(hurry) } });
 }

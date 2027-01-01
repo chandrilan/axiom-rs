@@ -39,10 +39,12 @@ const detail = (D, data) => {
     h('div', { class: 'grid2' }, h('div', {}, h('h3', { class: 'gap' }, 'Services'), h('ul', { class: 'log' }, x.stacks.map(([id, c]) => h('li', {}, h('span', {}, nice(id)), h('span', { class: 'dim' }, tr`${num(c[0])} requests, ${num(c[2])} attack attempts, ${num(c[1])} failed`))))),
       x.tried.length > 0 && h('div', {}, h('h3', { class: 'gap' }, 'Tried most often'), h('ul', { class: 'log' }, x.tried.map(([line, c]) => h('li', {}, h('code', {}, document.createTextNode(line)), h('span', { class: 'dim' }, num(c))))))));
 };
+// The country '*' is the sum of all at one moment (V-784). Hours from before it
+// was kept have none: then at least the highest of a single country is known.
 const KINDS = { mail: 'Mail', dns: 'DNS', web: 'Web and package sources', matrix: 'Matrix federation', time: 'Time', ssh: 'SSH', other: 'Other ports' };
 const outside = D => {
   const O = D.outside, by = new Map();
-  for (const [stack, kind, c, most, hours] of O.day) { const x = by.get(stack) || by.set(stack, new Map()).get(stack), k = x.get(kind) || x.set(kind, { most: 0, hours: 0, now: 0, lands: [] }).get(kind); k.most += most; k.hours = Math.max(k.hours, hours); if (c) k.lands.push(c) }
+  for (const [stack, kind, c, most, hours] of O.day) { const x = by.get(stack) || by.set(stack, new Map()).get(stack), k = x.get(kind) || x.set(kind, { most: 0, hours: 0, now: 0, lands: [] }).get(kind); k.most = Math.max(k.most, most); k.hours = Math.max(k.hours, hours); if (c && c !== '*') k.lands.push(c) }
   for (const [stack, kind, , n] of O.now) { const k = by.get(stack)?.get(kind); if (k) k.now += n }
   $('onote').hidden = O.complete;
   put('olist', by.size ? [...by].map(([id, kinds]) => h('li', {}, h('b', {}, id === 'server' ? 'The server itself' : nice(id)), h('div', { class: 'outs' }, [...kinds].sort((a, b) => b[1].most - a[1].most).map(([k, x]) => h('span', { title: x.lands.map(land).join(', ') }, h('b', {}, KINDS[k]), ` ${num(x.now)}`, h('small', {}, tr`up to ${num(x.most)} in 24 h` + (x.lands.length ? ' · ' + x.lands.slice(0, 3).map(land).join(', ') + (x.lands.length > 3 ? ` +${x.lands.length - 3}` : '') : ''))))))) : h('li', {}, 'No connection was seen yet.'));

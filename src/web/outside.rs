@@ -179,28 +179,46 @@ pub fn record(
     land: Option<&Countries>,
 ) -> Result<Value> {
     let (now, complete) = sums(env.paths.root(), found, places, land);
-    let step = store.db.unchecked_transaction().map_err(failed)?;
-    for ((stack, kind, country), n) in &now {
-        step.execute(
-            "INSERT INTO outside VALUES (?1,?2,?3,?4,?5)
-             ON CONFLICT DO UPDATE SET n = MAX(n, excluded.n)",
-            params![env.now - env.now.rem_euclid(HOUR), stack, kind, country, n],
-        )
-        .map_err(failed)?;
-    }
-    step.commit().map_err(failed)?;
-    let day = view::rows(
-        store,
-        "SELECT stack, kind, country, MAX(n), COUNT(*) FROM outside WHERE t >= ?1
-         GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 400",
-        &[&(env.now - 24 * HOUR)],
-        5,
-    )?;
+    keep(store, env.now, &now)?;
+    let day = highest(store, env.now - 24 * HOUR)?;
     let now: Vec<Value> = now
         .iter()
         .map(|((stack, kind, country), n)| json!([stack, kind, country, n]))
         .collect();
     Ok(json!({"now": now, "day": day, "complete": complete}))
+}
+
+/// Instead of a country: all of them together at one moment (V-784). Added up
+/// from the highest of each country it would be more than there ever was.
+const ALL: &str = "*";
+
+/// Keeps the most of the hour: of every country and of all together.
+fn keep(store: &Store, now: i64, found: &Sums) -> Result<()> {
+    let mut of = found.clone();
+    for ((stack, kind, _), n) in found {
+        *of.entry((stack.clone(), kind, ALL.to_owned())).or_default() += n;
+    }
+    let step = store.db.unchecked_transaction().map_err(failed)?;
+    for ((stack, kind, country), n) in &of {
+        step.execute(
+            "INSERT INTO outside VALUES (?1,?2,?3,?4,?5)
+             ON CONFLICT DO UPDATE SET n = MAX(n, excluded.n)",
+            params![now - now.rem_euclid(HOUR), stack, kind, country, n],
+        )
+        .map_err(failed)?;
+    }
+    step.commit().map_err(failed)
+}
+
+/// Sender, kind, country, the most at one moment since `since`, and hours.
+fn highest(store: &Store, since: i64) -> Result<Vec<Vec<Value>>> {
+    view::rows(
+        store,
+        "SELECT stack, kind, country, MAX(n), COUNT(*) FROM outside WHERE t >= ?1
+         GROUP BY 1, 2, 3 ORDER BY 4 DESC LIMIT 400",
+        &[&since],
+        5,
+    )
 }
 
 #[cfg(test)]
@@ -218,6 +236,28 @@ mod tests {
         assert_eq!(
             tracked("ipv4 2 icmp 1 29 src=192.0.2.1 dst=192.0.2.2 type=8"),
             None
+        );
+    }
+
+    /// V-784: 5 to one country in the morning and 4 to another in the evening
+    /// were never 9 at the same time.
+    #[test]
+    fn the_most_at_the_same_time_is_over_all_countries() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("web.db")).unwrap();
+        let sums = |list: &[(&str, i64)]| -> Sums {
+            list.iter()
+                .map(|(land, n)| (("matrix".to_owned(), "web", (*land).to_owned()), *n))
+                .collect()
+        };
+        keep(&store, HOUR, &sums(&[("DE", 5), ("US", 1)])).unwrap();
+        keep(&store, HOUR + 60, &sums(&[("DE", 2)])).unwrap();
+        keep(&store, 9 * HOUR, &sums(&[("US", 4)])).unwrap();
+        let found = highest(&store, 0).unwrap();
+        let of = |land: &str| found.iter().find(|r| r[2] == land).unwrap()[3].clone();
+        assert_eq!(
+            (of("*"), of("DE"), of("US")),
+            (json!(6), json!(5), json!(4))
         );
     }
 
