@@ -22,6 +22,8 @@ What no row below says. Delete an entry when it is done or decided.
 |----|------|------|----------|--------|--------|
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. Operator 2027-01-01: going back with the data and image of minutes before sounds sensible and should work cleanly, but needs tests and is not urgent. | later |
 | V-778 | feature | Pi | `axiom status` on the Pi tells apart whether a due restart needs a new kernel. If not, it names `systemctl soft-reboot` (systemd 254 or newer), which starts all programs anew while kernel and USB disks stay on. | Operator 2027-01-01: can the offsite Pi restart without losing the disk? A full restart can put a USB enclosure to sleep that has to be switched on by hand. Open: to be tried once on the real enclosure while somebody is there; a new kernel still needs the full restart | open |
+| V-780 | Change | Security | The HTTP agent for GitHub, ntfy and Matrix refuses plain `http://` (ureq `https_only`), also after a redirect. | Quarterly review 2027-01-01: a redirect to `http://` would carry the bearer token in clear text; self-update itself is protected by the signature. | open |
+| V-781 | Change | CI | `release.yml` stops unless `github.ref` is `refs/heads/main`. | Quarterly review 2027-01-01: a workflow run started on another branch by someone with write access would build and sign that code. | open |
 
 ## Rejected
 
