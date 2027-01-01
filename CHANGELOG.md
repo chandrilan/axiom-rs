@@ -13,6 +13,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** "Who talks to the outside" says the most connections at one moment over all countries, no longer the highest values of every country added up. For the hours before the update it knows only the highest of a single country (V-784).
 
 ### Fixed
+- **Monitor:** a dismissed finding that is over is closed, and told again if it comes back. Before, it stayed in the list for good, and the same problem later was silent: a full disk, a missing mount, a missed night.
+- **Commands:** started in a folder that no longer exists, such as the cgroup of a service that was restarted since, AXIOM goes on in `/`. Before, every `docker compose` failed there, so services could be neither stopped nor started.
+- **Status:** "services running in …: unknown" says why.
 - **Web:** the map that falls back to the flat one no longer runs over what stands below it on a phone, and the wheel scrolls the page again.
 - **Web:** on a screen with fine pixels a slow device drew the map twice per picture after the first step down and never got the flat one. The map also rests while its next point is not due, drops points that were due while nobody saw it, fits new services and the edges of its plates into the picture, leaves Ctrl, Cmd and Alt shortcuts to the browser, and has a name for screen readers.
 - **Web:** on a phone, a finger that lands on a name of the map turns, zooms and scrolls as beside it; before, nothing happened, or the map turned instead of zooming. Names are easier to hit, and fewer of them are hidden.

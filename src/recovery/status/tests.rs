@@ -135,6 +135,24 @@ fn a_busy_system_shows_boot_runs_ages_incidents_and_services() {
 }
 
 #[test]
+fn a_project_without_an_answer_says_why() {
+    let bench = Bench::new();
+    idle_routes(&bench.runner);
+    bench.write(
+        "etc/axiom/config.toml",
+        "[[compose]]\nfile = \"/srv/a/compose.yml\"\n",
+    );
+    bench.runner.route(
+        "docker compose -f /srv/a/compose.yml ps --services --status running",
+        crate::exec::Output::exited(1, "", "getwd: no such file or directory\n"),
+    );
+    let out = report(&bench, true);
+    let line =
+        "\nservices running in /srv/a/compose.yml: unknown (getwd: no such file or directory)\n";
+    assert!(out.contains(line), "{out}");
+}
+
+#[test]
 fn an_active_run_is_shown_with_its_phase_and_status() {
     let bench = Bench::new();
     bench.write("var/lib/axiom/active-run", "format = 1\nrun_id = \"r1\"\nboot_id = \"b\"\npid = 4\nstarted_at = 5\nphase = \"backup\"\nstatus = \"running\"\n");

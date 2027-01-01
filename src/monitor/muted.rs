@@ -142,13 +142,19 @@ impl Muted {
 
     /// Drops what is over or changed, and takes the muted out of what a run
     /// is about to send. What says something new is sent as new. Recoveries
-    /// are told as always, but not those of dismissed findings.
-    pub fn apply(paths: &Paths, store: &Store, evaluation: &mut Evaluation, now: i64) {
+    /// are told as always; a dismissed finding is closed without a word, and
+    /// told again should it come back.
+    pub fn apply(paths: &Paths, store: &mut Store, evaluation: &mut Evaluation, now: i64) {
         let mut muted = Self::load(paths);
         if muted.0.is_empty() {
             return;
         }
-        evaluation.recovered.retain(|key| !muted.dismissed(key));
+        for key in evaluation
+            .recovered
+            .extract_if(.., |key| muted.dismissed(key))
+        {
+            store.close(&key, now);
+        }
         let before = muted.0.len();
         let mut news = Vec::new();
         muted.0.retain(|key, (until, said)| {
@@ -185,14 +191,18 @@ mod tests {
 
     /// One monitor run over these two findings, `at` seconds in.
     fn run(b: &Bench, at: i64, kernel: &str, disk: &str) -> Evaluation {
+        let results = [("health:kernel:io-error", kernel), ("disk:/", disk)]
+            .map(|(key, detail)| CheckResult::fail_now(key, detail));
+        round(b, at, &results)
+    }
+
+    fn round(b: &Bench, at: i64, results: &[CheckResult]) -> Evaluation {
         let paths = &b.paths;
         let file = state_file(paths, "monitor-state.tsv");
         let (mut store, _) = Store::load(&file);
-        let results = [("health:kernel:io-error", kernel), ("disk:/", disk)]
-            .map(|(key, detail)| CheckResult::fail_now(key, detail));
         let settings = crate::monitor::Settings::default();
-        let mut found = store.evaluate(&results, &settings, at, &str::to_owned);
-        Muted::apply(paths, &store, &mut found, at);
+        let mut found = store.evaluate(results, &settings, at, &str::to_owned);
+        Muted::apply(paths, &mut store, &mut found, at);
         crate::monitor::state::Reporter {
             paths,
             notify: &b.notify,
@@ -223,5 +233,25 @@ mod tests {
         let news = run(&b, 200_600, more, "93 % used, growing fast");
         assert_eq!(news.new, ["disk:/", "health:kernel:io-error"]);
         assert_eq!(Muted::load(&b.paths).keys().count(), 0);
+    }
+
+    #[test]
+    fn a_dismissed_finding_that_is_over_is_closed_and_told_when_it_comes_back() {
+        // Server 2027-01-01: "run missed" stayed open 15 h after a good
+        // night, and the next time it would have been silent.
+        let b = Bench::new();
+        std::fs::create_dir_all(b.paths.state_dir()).unwrap();
+        let kernel = "critical: 75 kernel message(s)";
+        run(&b, 100, kernel, "92 % used");
+        assert!(Muted::dismiss(&b.paths, "disk:/").unwrap());
+        let before = b.notify.sent().len();
+        let over = round(&b, 700, &[CheckResult::ok("disk:/")]);
+        assert_eq!(over, Evaluation::default());
+        assert_eq!(b.notify.sent().len(), before);
+        let (store, _) = Store::load(&state_file(&b.paths, "monitor-state.tsv"));
+        assert!(!store.entries()["disk:/"].open());
+        assert!(!Muted::load(&b.paths).dismissed("disk:/"));
+        let again = round(&b, 200_000, &[CheckResult::fail_now("disk:/", "99 % used")]);
+        assert_eq!(again.new, ["disk:/"]);
     }
 }

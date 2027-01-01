@@ -34,6 +34,7 @@ fn main() -> ExitCode {
         eprintln!("axiom: cannot install the signal handlers: {err}");
         return ExitCode::FAILURE;
     }
+    axiom::exec::leave_a_deleted_folder();
     // Everything AXIOM creates is private by default.
     rustix::process::umask(rustix::fs::Mode::from_raw_mode(0o077));
     let paths = Paths::system().with_configured_mounts();

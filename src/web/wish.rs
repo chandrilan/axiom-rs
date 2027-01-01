@@ -769,13 +769,13 @@ mod tests {
                 "var/lib/axiom/monitor-state.tsv",
                 &format!("disk:/\t4\t{NOW}\t{NOW}\t{NOW}\t{NOW}\t{detail}\n"),
             );
-            let (store, _) =
+            let (mut store, _) =
                 crate::monitor::state::Store::load(&b.paths.state_dir().join("monitor-state.tsv"));
             let mut found = Evaluation {
                 remind: vec!["disk:/".to_owned()],
                 ..Evaluation::default()
             };
-            Muted::apply(&b.paths, &store, &mut found, NOW + 60);
+            Muted::apply(&b.paths, &mut store, &mut found, NOW + 60);
             // Told again as news.
             found.new.len() + found.remind.len()
         };

@@ -292,6 +292,14 @@ fn scrub_inherited_env(process: &mut Process) {
     }
 }
 
+/// Goes to `/` if the folder AXIOM was started in is gone: `docker compose`
+/// fails without one, whatever it is asked.
+pub fn leave_a_deleted_folder() {
+    if std::env::current_dir().is_err() {
+        let _ = std::env::set_current_dir("/");
+    }
+}
+
 /// A captured output stream, or the caller's own one.
 fn stream(inherit: bool) -> Stdio {
     if inherit {
@@ -1633,6 +1641,30 @@ mod tests {
             assert!(!out.stdout.contains(hidden), "{hidden} was handed on");
         }
         assert!(out.stdout.contains("KEEP_ME=yes"));
+    }
+
+    /// Server 2027-01-01: the shell stood in the cgroup of a service that had
+    /// been restarted, and every `docker compose` failed. The folder belongs
+    /// to the whole process, so the test starts itself in one.
+    #[test]
+    fn a_deleted_folder_is_left() {
+        const NAME: &str = "exec::tests::a_deleted_folder_is_left";
+        if std::env::var_os("AXIOM_FOLDER_CHILD").is_none() {
+            let dir = tempfile::tempdir().unwrap();
+            let status = std::process::Command::new("sh")
+                .args(["-c", "rmdir \"$PWD\" && exec \"$0\" \"$@\""])
+                .arg(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--test-threads=1"])
+                .env("AXIOM_FOLDER_CHILD", "1")
+                .current_dir(dir.path())
+                .status()
+                .unwrap();
+            assert!(status.success(), "the child run failed");
+            return;
+        }
+        assert!(std::env::current_dir().is_err());
+        leave_a_deleted_folder();
+        assert_eq!(std::env::current_dir().unwrap(), std::path::Path::new("/"));
     }
 
     #[test]

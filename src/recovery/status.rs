@@ -262,8 +262,12 @@ impl Status<'_> {
                             };
                             let _ = writeln!(out, "services running in {file}: {shown}");
                         }
-                        _ => {
-                            let _ = writeln!(out, "services running in {file}: unknown");
+                        failed => {
+                            let why = failed
+                                .map_or_else(|e| e.message().to_owned(), |found| found.combined());
+                            let why = why.lines().map(str::trim).rfind(|l| !l.is_empty());
+                            let why = self.logger.redactor().apply(why.unwrap_or("no answer"));
+                            let _ = writeln!(out, "services running in {file}: unknown ({why})");
                         }
                     }
                 }

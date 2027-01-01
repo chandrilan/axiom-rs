@@ -397,6 +397,8 @@ Known, not solved, and accepted for now.
 
 ## Common problems
 
+- **`axiom status` says "services running in …: unknown" for every project (up to 0.69.0):** the shell stood in a folder that is gone; `cd /` and ask again. Since then AXIOM leaves such a folder by itself and names the reason.
+- **A dismissed finding stayed under "monitor-open-problems" although it was over (up to 0.69.0):** fixed; the next monitor run closes it. Until then `axiom monitor unmute KEY` makes the same problem heard again.
 - **"AXIOM: live data" holds hundreds of MB, near its limit of 256 MB (up to 0.68.0):** after large container logs the allocator kept the freed buffers; the services give them back now.
 - **The night report named findings under "Still open" that had been dismissed or muted (up to 0.61.0):** fixed; what was taken off the list is no longer named there.
 - **"⛶" under "Details" closed the view instead of enlarging the chart (up to 0.59.0):** fixed; the page check now presses every button of every view.

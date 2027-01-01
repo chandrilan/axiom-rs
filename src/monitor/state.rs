@@ -192,7 +192,7 @@ impl Store {
 
     /// The problem is over: it is remembered for [`FLAP_WINDOW`], so that a
     /// check that flaps does not alert every time (V-226).
-    fn close(&mut self, key: &str, now: i64) {
+    pub(super) fn close(&mut self, key: &str, now: i64) {
         if is_news(key) {
             self.entries.remove(key);
         } else if let Some(e) = self.entries.get_mut(key) {
