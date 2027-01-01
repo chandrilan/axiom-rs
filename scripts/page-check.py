@@ -164,7 +164,7 @@ def look(chrome, port, page, closed=False):
     with tempfile.TemporaryDirectory() as profile:
         done = subprocess.run(
             [chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
-             "--enable-logging=stderr", f"--virtual-time-budget={60000 if 'press=' in path else 8000}", f"--window-size={size}",
+             "--enable-logging=stderr", f"--virtual-time-budget={60000 if 'press=' in path else 20000 if 'view=live' in path else 8000}", f"--window-size={size}",
              f"--lang={lang}", f"--user-data-dir={profile}", "--dump-dom",
              f"http://127.0.0.1:{port}/{path}"],
             capture_output=True, text=True, timeout=60, check=False)

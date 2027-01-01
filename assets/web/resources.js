@@ -196,19 +196,21 @@ const moveTo = from => {
 // The chosen range as { start, step, n, avg, max }.
 const view = () => added(ranged());
 // So many seconds of a step have passed: the running one is not over, and its
-// average does not stand for the rest of it.
-const lasted = (v, i) => {
+// average does not stand for the rest of it. The newest moment is looked up
+// once for a line: it goes through everything measured.
+const lasting = v => {
   const now = Math.max(near?.at || 0, live.at(-1)?.[0] || 0, fineEnd());
-  return now ? Math.max(0, Math.min(v.step, now - v.start - i * v.step)) : v.step;
+  return i => now ? Math.max(0, Math.min(v.step, now - v.start - i * v.step)) : v.step;
 };
-const amount = (v, line) => sum(line.map((x, i) => (x || 0) * lasted(v, i)), x => x);
+const amount = (v, line) => { const lasted = lasting(v); return sum(line.map((x, i) => (x || 0) * lasted(i)), x => x) };
 // The rates of the network, summed up from the first moment shown.
 const added = v => {
   if (!v) return v;
+  const lasted = lasting(v);
   for (const key of ['net.internet.in', 'net.internet.out', 'net.home.in', 'net.home.out']) {
     const line = v.avg[key]; if (!line || !known(line).length) continue;
     let all = 0;
-    v.avg['sum.' + key] = line.map((x, i) => x === null || x === undefined ? null : all += x * lasted(v, i));
+    v.avg['sum.' + key] = line.map((x, i) => x === null || x === undefined ? null : all += x * lasted(i));
   }
   return v;
 };
@@ -248,11 +250,24 @@ const coarse = v => {
   const by = minute ? Math.round(60 / v.step) : Math.ceil(v.n / 150);
   if (by < 2) return v;
   const lead = minute ? Math.round((v.start % 60) / v.step) : 0, n = Math.ceil((v.n + lead) / by);
-  const part = (line, i) => known(line.slice(Math.max(0, i * by - lead), (i + 1) * by - lead));
-  // What did not always run counts over every value of the server.
-  const cut = (o, of) => o && Object.fromEntries(Object.entries(o).map(([k, line]) => [k, line && Array.from({ length: n }, (_, i) => { const x = part(line, i), all = PART_TIME.test(k) && o.cpu ? part(o.cpu, i).length : 0; return x.length ? of(x, Math.max(all, x.length)) : null })]));
-  const mean = (x, of) => sum(x, y => y) / of;
-  return { start: v.start - lead * v.step, step: v.step * by, n, avg: cut(v.avg, mean), max: cut(v.max, x => Math.max(...x)), before: cut(v.before, mean), raw: v };
+  // What did not always run counts over every value of the server. Hundreds of
+  // lines go through here at every choice of a range: plain loops.
+  const cut = (o, highest) => {
+    if (!o) return o;
+    const over = Array(n).fill(0);
+    o.cpu?.forEach((x, i) => { if (x !== null && x !== undefined) over[Math.floor((i + lead) / by)]++ });
+    return Object.fromEntries(Object.entries(o).map(([k, line]) => {
+      if (!line) return [k, line];
+      const part = PART_TIME.test(k), into = Array(n).fill(null);
+      for (let i = 0; i < n; i++) {
+        let all = 0, many = 0, high = -Infinity;
+        for (let j = Math.max(0, i * by - lead), end = Math.min(line.length, (i + 1) * by - lead); j < end; j++) { const x = line[j]; if (x !== null && x !== undefined) { all += x; many++; if (x > high) high = x } }
+        if (many) into[i] = highest ? high : all / (part ? Math.max(over[i], many) : many);
+      }
+      return [k, into];
+    }));
+  };
+  return { start: v.start - lead * v.step, step: v.step * by, n, avg: cut(v.avg), max: cut(v.max, true), before: cut(v.before), raw: v };
 };
 // Values of seconds: the last hour from the second lock, then what the stream
 // brought. What neither has, comes from the values of one minute.
@@ -943,13 +958,15 @@ const paint = () => {
 
 const read = async name => { const r = await fetch(name, { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status); return r.json() };
 const load = async () => {
-  if (loading) return; loading = true; gone = '';
+  if (loading) return; loading = true;
+  const had = [near?.at, far?.at, gone].join(); gone = '';
   try {
     near = await read('res.json');
     if ((against || !SHORT[span] && !OF_DAY[span]) && (!far || near.at - far.at > 900)) far = await read('res-long.json');
     // Without the second lock the short ranges have the values of each minute.
     if (SHORT[span]) takeFine(await read('/gate/live/seconds').catch(() => null));
-    paint();
+    // The choice itself was drawn at the click: again only with new values.
+    if (SHORT[span] || since !== null || had !== [near.at, far?.at, ''].join()) paint();
   } catch { /* the next look asks again */ } finally { loading = false }
 };
 AX.on('resources', () => { paint(); load() });

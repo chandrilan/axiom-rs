@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Fixed
+- **Web:** choosing a range under "Resources" no longer makes the page stand still for a second or two with many containers. That came with 0.70.0: for every point of a curve, everything measured was gone through again. The charts are also no longer drawn twice when there is nothing new.
+
 ## 0.70.0 (2027-01-01)
 
 ### Before the update

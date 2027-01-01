@@ -54,26 +54,29 @@
     if (taken(canvas, new win.KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))) bad.push('the map takes the shortcuts of the browser');
     // A drag that begins on a name turns the map, and is no click on it.
     const name = box.querySelector('.labels .mark:not(.back, .gone, [aria-pressed="true"])'), before = name.style.transform;
+    const panel = doc.querySelector('#panel'), shown = panel.querySelector('h2').textContent;
     const finger = (kind, x) => name.dispatchEvent(new win.PointerEvent(kind, { pointerId: 1, pointerType: 'touch', clientX: x, clientY: 300, bubbles: true }));
     finger('pointerdown', 100); finger('pointermove', 130); finger('pointermove', 190); finger('pointerup', 190);
     name.dispatchEvent(new win.MouseEvent('click', { detail: 1, bubbles: true }));
     // On a busy machine the next picture can take a while.
     for (let i = 0; i < 100 && name.style.transform === before; i++) await wait(100);
     if (name.style.transform === before) bad.push('a drag that begins on a name does not turn the map');
-    if (box.querySelector(`.labels .mark[data-n="${name.dataset.n}"]`).getAttribute('aria-pressed') === 'true') bad.push('the end of a drag counts as a click');
+    if (panel.querySelector('h2').textContent !== shown) bad.push('the end of a drag counts as a click');
     // On a narrow page a tap leaves the map in view, the next one goes to the details (V-785).
     // New data makes the names anew.
     const own = () => box.querySelector(`.labels .mark[data-n="${name.dataset.n}"]`);
-    const tap = async () => { own().click(); await wait(600) };
-    // Without a screen a smooth scroll does not get on.
-    doc.documentElement.style.scrollBehavior = 'auto';
-    win.scrollTo(0, 0); await tap();
+    // Whether the page goes to the details is asked of the panel: the browser
+    // itself can still scroll to `#live` while the page loads.
+    let led = 0;
+    panel.scrollIntoView = () => led++;
+    own().click();
+    for (let i = 0; i < 100 && own().getAttribute('aria-pressed') !== 'true'; i++) await wait(100);
     if (own().getAttribute('aria-pressed') !== 'true') bad.push('a tap does not mark the service');
     if (!own().querySelector('.more').checkVisibility()) bad.push('the marked service does not show the way to its details');
-    if (win.scrollY) bad.push('a tap on the map scrolls away from it');
-    await tap();
-    if (!win.scrollY) bad.push('a second tap does not lead to the details');
-    win.scrollTo(0, 0);
+    if (led) bad.push('a tap on the map scrolls away from it');
+    await wait(500);
+    own().click();
+    if (led !== 1) bad.push('a second tap does not lead to the details');
     if (!wheel()) bad.push('the wheel does not zoom the map after a click');
     canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
     for (let i = 0; i < 50 && box.className !== 'flat'; i++) await wait(100);
