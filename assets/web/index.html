@@ -28,7 +28,7 @@
 <div class="wrap" id="live" data-v="live">
 <div class="box runbox" id="run" hidden>
 <div id="runjob"><div class="head"><div><h1 id="runh"></h1><p id="runs"></p></div><div class="facts" id="runfacts"></div><button id="runclose" hidden>Read, close</button></div>
-<ul id="runsteps"></ul><p id="runaway" class="dim"></p><details id="runmore"><summary>What it says</summary><div id="runout" class="says" tabindex="0" role="log" aria-label="Output"></div></details></div>
+<ul id="runsteps"></ul><p id="runaway" class="dim"></p><details id="runmore"><summary>What it says</summary><button data-copy="runout">Copy</button><div id="runout" class="says" tabindex="0" role="log" aria-label="Output"></div></details></div>
 <div id="fetch"><h3 id="fetchh"></h3><div class="track" id="fetchbar"><i></i></div><p id="fetchs" class="dim"></p></div></div>
 <div class="top"><div><h1 id="headline">Reading the state of the server</h1><p class="dim" id="subline"></p></div><div class="facts" id="facts"></div></div>
 <ul id="problems" class="rows"></ul>
@@ -79,7 +79,7 @@
 <section class="wrap" id="wherew" data-v="storage" hidden><div class="head"><div><h2>Where the space went</h2><p>For each Btrfs, from last night. Snapshots keep what was deleted until they expire. Allocated but in no file: blocks overwritten in part stay whole until the file is written anew, as "storage defrag" does.</p></div></div><div id="wherelist"></div></section>
 <section class="wrap" id="grew" data-v="storage" hidden><div class="head"><div><h2 id="grh">In which night it grew</h2><p>What was added or freed from one nightly measurement to the next. A tapped night lists what moved.</p></div></div><div id="grbars"></div><ul class="rows" id="grlist"></ul></section>
 <section class="wrap" id="spaces" data-v="storage"><div class="head"><div><h2 id="sph">Who uses the space</h2><p id="spcap"></p></div><div class="facts" id="spfacts"></div></div><p class="legend" id="splegend"></p><ul id="splist"></ul></section>
-<section class="wrap" id="loads" data-v="storage"><div class="head"><div><h2 id="loh">Read and written</h2><p>What the disks move, and for which service. The lines show 24 hours, drawn by the square root.</p></div><div class="chips" id="lospan"></div></div><div id="lolist"></div></section>
+<section class="wrap" id="loads" data-v="storage"><div class="head"><div><h2 id="loh">Read and written</h2><p>What the disks move, and for which service. The curves over time are under "Resources".</p></div><div class="chips" id="lospan"></div></div><div id="lolist"></div></section>
 <section class="wrap" id="healthw" data-v="storage"><div class="head"><div><h2 id="heh">The disks themselves</h2><p>What the disks say about themselves (SMART), read once a day.</p></div></div><ul class="rows" id="raids"></ul><div id="smarts"></div></section>
 <section class="wrap" id="areas" data-v="storage" hidden><div class="head"><div><h2>Every disk by folders</h2><p>The larger an area, the more it holds. Coloured areas belong to a service; what lies inside them has no name here.</p></div><div class="chips" id="ardisks"></div></div><div id="arpath"></div><div id="armap"></div></section>
 <section class="wrap" id="dbs" data-v="storage"><div class="head"><div><h2 id="dbh">Databases</h2><p id="dbcap"></p></div></div><div id="dblist"></div></section>
@@ -107,7 +107,7 @@
 <section class="wrap" id="axiom" data-v="system"><div class="head"><div><h2 id="axh">AXIOM</h2><p>The next 24 hours from now on. A bar is as long as the job usually takes.</p></div></div>
 <div id="acts" class="chips" hidden><button data-act="backup">Back up now</button><label class="resgroup">Restart at <input type="time" id="rebootat" value="04:00"></label><button data-act="reboot" data-at="rebootat">Plan the restart</button><button data-act="reboot" data-key="off">Cancel the planned restart</button><button data-act="reboot">Restart now</button></div>
 <ul id="line24"></ul>
-<div id="sayw" hidden><h3 id="sayh" class="gap"></h3><div id="say" class="says" tabindex="0" role="log" aria-label="Output"></div></div>
+<div id="sayw" hidden><h3 id="sayh" class="gap"></h3><button data-copy="say">Copy</button><div id="say" class="says" tabindex="0" role="log" aria-label="Output"></div></div>
 <div id="byhandw" hidden><h3 class="gap">Started by hand since the last restart</h3><ul class="rows" id="byhand"></ul></div>
 <div class="grid2"><div><h3 class="gap">Locks</h3><ul class="rows" id="locks"></ul><h3 class="gap">Its own pulse</h3><ul class="rows" id="pulses"></ul><h3 class="gap">Its own files</h3><ul class="rows" id="sizes"></ul></div>
 <div><h3 class="gap">Messages of seven days</h3><ul class="rows" id="held"></ul><ul class="log" id="sent"></ul></div></div></section>
@@ -120,7 +120,7 @@
 <script src="lang.js"></script>
 <script src="scene.js"></script>
 <script src="app.js"></script>
-<dialog id="logdlg" aria-labelledby="logh"><div class="head"><h2 id="logh"></h2><button id="logcopy">Copy</button><button id="logshut">Close</button></div><div id="logprocs"></div><pre id="logtext" tabindex="0"></pre></dialog>
+<dialog id="logdlg" aria-labelledby="logh"><div class="head"><h2 id="logh"></h2><select id="logrange" aria-label="Range"><option value="">Newest lines</option><option value="1h">Last hour</option><option value="24h">Last 24 hours</option></select><button id="logcopy">Copy</button><button id="logshut">Close</button></div><div id="logprocs"></div><pre id="logtext" tabindex="0"></pre></dialog>
 <script src="world.js"></script>
 <script src="axiom.js"></script>
 <script src="backups.js"></script>

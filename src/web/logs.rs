@@ -26,6 +26,15 @@ pub const MOST: usize = 8;
 const LINES: usize = 300;
 const LINE: usize = 2000;
 const ALL: usize = 128 * 1024;
+/// Of a chosen range (V-759) so much at most.
+const RANGE_LINES: usize = 5000;
+const RANGE_ALL: usize = 1024 * 1024;
+
+/// The ranges one may ask for; anything else is the newest lines.
+#[must_use]
+pub fn range(text: &str) -> Option<&'static str> {
+    ["1h", "24h"].into_iter().find(|r| *r == text)
+}
 
 /// A name of a container as Docker allows it: never a path or an option.
 #[must_use]
@@ -102,16 +111,16 @@ fn plain(line: &str) -> String {
 }
 
 /// Both streams in the order of their times, the newest lines only.
-fn lines(stdout: &str, stderr: &str) -> String {
+fn lines(stdout: &str, stderr: &str, most: usize, bytes: usize) -> String {
     let mut all: Vec<&str> = stdout.lines().chain(stderr.lines()).collect();
     // Each line begins with its time, all of the same width.
     all.sort_by_key(|l| l.split(' ').next().unwrap_or(""));
     let mut kept = Vec::new();
     let mut size = 0;
-    for line in all.iter().rev().take(LINES) {
+    for line in all.iter().rev().take(most) {
         let line = plain(line);
         size += line.len() + 1;
-        if size > ALL {
+        if size > bytes {
             break;
         }
         kept.push(line);
@@ -208,14 +217,19 @@ impl Logs {
             fs::set_permissions(at, fs::Permissions::from_mode(0o755))?;
         }
         for name in wishes {
-            let tail = LINES.to_string();
+            // What the second lock wrote into the wish; only the known words.
+            let asked = fs::read_to_string(wanted(env.paths).join(&name)).unwrap_or_default();
+            let (most, bytes, flag, value) = match range(asked.trim()) {
+                Some(since) => (RANGE_LINES, RANGE_ALL, "--since", since.to_owned()),
+                None => (LINES, ALL, "--tail", LINES.to_string()),
+            };
             let command = Command::new(
                 "docker",
-                &["logs", "--timestamps", "--tail", &tail, "--", &name],
+                &["logs", "--timestamps", flag, &value, "--", &name],
                 Duration::from_secs(10),
             );
             let text = match env.runner.run(&command) {
-                Ok(out) if out.success() => lines(&out.stdout, &out.stderr),
+                Ok(out) if out.success() => lines(&out.stdout, &out.stderr, most, bytes),
                 Ok(out) => plain(out.stderr.lines().next().unwrap_or("")),
                 Err(error) => error.message().to_owned(),
             };
@@ -276,6 +290,17 @@ mod tests {
             fs::read_to_string(dir(&b.paths).join("app")).unwrap(),
             "2026-01-01T00:00:02Z two"
         );
+        // A range is asked of Docker as such.
+        b.route(
+            "docker logs --timestamps --since 1h -- app",
+            "2026-01-01T00:00:01Z one\n",
+        );
+        b.write("run/axiom-gate/wanted/app", "1h");
+        logs.round(&env(now + 5)).unwrap();
+        assert_eq!(
+            fs::read_to_string(dir(&b.paths).join("app")).unwrap(),
+            "2026-01-01T00:00:01Z one"
+        );
         // The page was left.
         logs.round(&env(now + 60)).unwrap();
         assert!(!dir(&b.paths).join("app").exists());
@@ -322,7 +347,8 @@ mod tests {
 
     #[test]
     fn both_streams_come_in_the_order_of_time() {
-        assert_eq!(lines("1 a\n3 c\n", "2 b\n"), "1 a\n2 b\n3 c");
+        assert_eq!(lines("1 a\n3 c\n", "2 b\n", LINES, ALL), "1 a\n2 b\n3 c");
+        assert_eq!((range("1h"), range("--all")), (Some("1h"), None));
         assert!(name_ok("my_app-1.web"));
         assert!(!name_ok("../x") && !name_ok("-x") && !name_ok(""));
     }

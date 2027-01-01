@@ -75,11 +75,13 @@ AX.on('services', D => { draw(D); load() });
 // The live logs of one container, only while the window is open.
 let tail = null;
 const shut = () => { tail?.close(); tail = null };
+let showing = '';
 const show = name => {
+  showing = name;
   shut(); const box = $('logtext'); $('logh').textContent = name; box.textContent = tr('One moment.');
   put('logprocs'); $('logcopy').textContent = tr('Copy');
   $('logdlg').showModal();
-  tail = new EventSource('/gate/live/stream?logs=' + encodeURIComponent(name));
+  tail = new EventSource('/gate/live/stream?logs=' + encodeURIComponent(name) + ($('logrange').value && '&since=' + $('logrange').value));
   tail.addEventListener('log', e => { const said = JSON.parse(e.data).t; const low = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box.dataset.of !== name; box.textContent = said || tr('No lines.'); box.dataset.of = name; if (low) box.scrollTop = box.scrollHeight });
   tail.addEventListener('procs', e => { const cores = near?.cores || 1; put('logprocs', h('ul', { class: 'rows' }, JSON.parse(e.data).p.map(([program, share, bytes]) => h('li', {}, h('span', {}, h('b', {}, text(program))), h('span', {}, [share === null ? '' : fix(share / cores, share / cores < 10 ? 1 : 0) + ' %', ram(bytes)].filter(Boolean).join(' · ')))))) });
   tail.onerror = () => { if (tail?.readyState === 2) box.textContent = tr('No answer. The second lock has to be open.') };
@@ -91,6 +93,7 @@ $('logcopy').addEventListener('click', async () => {
   const text = [$('logh').textContent, [...$('logprocs').querySelectorAll('li')].map(li => [...li.children].map(c => c.textContent).join('  ')).join('\n'), $('logtext').textContent].filter(Boolean).join('\n\n');
   try { await navigator.clipboard.writeText(text); $('logcopy').textContent = tr('Copied') } catch { $('logcopy').textContent = tr('Not copied') }
 });
+$('logrange').addEventListener('change', () => { if (showing) { $('logdlg').close(); show(showing) } });
 $('logshut').addEventListener('click', () => $('logdlg').close());
 $('logdlg').addEventListener('close', shut);
 }

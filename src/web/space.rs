@@ -705,6 +705,9 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
         .values()
         .flat_map(|s| s.containers.iter().map(|c| c.name.as_str()))
         .collect();
+    // V-761: the measurement is long; it says how far it is.
+    env.logger
+        .info("Space 1 of 3: containers, images and volumes.");
     let mut containers = Vec::new();
     if !names.is_empty() {
         let mut args = vec![
@@ -725,6 +728,7 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
     let shared = shares(&mut claimed, data.as_deref());
     let areas = areas(&claimed);
     let open = rules(env, root, &shared);
+    env.logger.info("Space 2 of 3: the folders of every disk.");
     let (disks, sizes) = walk(env, &areas, &open)?;
     let mut night = Night {
         at: env.now,
@@ -890,12 +894,29 @@ fn per_night(store: &Store, today: i64) -> Result<Vec<Value>> {
         .collect())
 }
 
+/// The split of one Btrfs, saying how far it is (V-761).
+fn split_told(
+    env: &Env<'_>,
+    fs: &crate::btrfs::FileSystem,
+    at: usize,
+    all: usize,
+) -> std::result::Result<crate::btrfsuse::Split, String> {
+    env.logger
+        .info(&format!("Btrfs {} of {all}: {}.", at + 1, fs.mount));
+    crate::btrfsuse::split_saying(env.runner, &env.paths.run_dir(), fs, &|text| {
+        env.logger.info(text);
+    })
+}
+
 /// Where the space of each Btrfs went. A subvolume counts with its first
 /// folder: what lies deeper on the data disk has no name here (V-359).
 fn uses(env: &Env<'_>) -> Value {
+    env.logger
+        .info("Space 3 of 3: where the space of each Btrfs went; this is the longest part.");
     let mut found = Vec::new();
-    for fs in crate::btrfs::file_systems(env.runner, None).unwrap_or_default() {
-        match crate::btrfsuse::split(env.runner, &env.paths.run_dir(), &fs) {
+    let systems = crate::btrfs::file_systems(env.runner, None).unwrap_or_default();
+    for (at, fs) in systems.iter().enumerate() {
+        match split_told(env, fs, at, systems.len()) {
             Ok(mut split) => {
                 let mut first: BTreeMap<String, u64> = BTreeMap::new();
                 for (name, bytes) in &split.live {

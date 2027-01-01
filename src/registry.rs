@@ -265,6 +265,12 @@ pub const ITEMS: &[Item] = &[
         "a long Borg or AIO call: its progress while it runs, and how long it took last time (V-171)",
     ),
     item(
+        "took-*",
+        State,
+        "output",
+        "how long a job took when it last ran through, said while it runs again (V-761)",
+    ),
+    item(
         "coverage-checked",
         State,
         "coverage",

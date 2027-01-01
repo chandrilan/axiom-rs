@@ -192,6 +192,13 @@ document.addEventListener('click', e => {
   if (open) { text('sayh', tr`Output of ${open}`); listen(open, $('say')); $('sayw').scrollIntoView({ block: 'nearest' }) } else deaf(); line24();
 });
 
+// V-760: everything a job has said, for pasting elsewhere.
+document.addEventListener('click', async e => {
+  const b = e.target.closest?.('[data-copy]'); if (!b) return;
+  try { await navigator.clipboard.writeText([...$(b.dataset.copy).children].map(l => l.textContent).join('\n')); b.textContent = tr('Copied') } catch { b.textContent = tr('Not copied') }
+  setTimeout(() => { b.textContent = tr('Copy') }, 2000);
+});
+
 // ---- the search
 let asked = 0, found = [], next = null;
 const day = v => v ? Math.round(new Date(v + 'T00:00:00') / 1000) : null;

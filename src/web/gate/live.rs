@@ -160,12 +160,14 @@ impl Live {
     }
 
     /// Says that somebody looks at this container.
-    fn want(&self, name: &str) -> std::io::Result<()> {
+    fn want(&self, name: &str, since: &str) -> std::io::Result<()> {
         let Some(folder) = &self.wanted else {
             return Ok(());
         };
         fs::create_dir_all(folder)?;
-        File::create(folder.join(name))?.set_modified(SystemTime::now())
+        let mut file = File::create(folder.join(name))?;
+        file.write_all(since.as_bytes())?;
+        file.set_modified(SystemTime::now())
     }
 
     /// Whether the feed writes: only then the page asks for more.
@@ -261,7 +263,10 @@ impl Live {
             if !logs.is_empty() {
                 if renewed.is_none_or(|at| at.elapsed() >= RENEW) {
                     for name in &logs {
-                        self.want(name)?;
+                        self.want(
+                            name,
+                            crate::web::logs::range(&ask.value("since")).unwrap_or(""),
+                        )?;
                     }
                     renewed = Some(Instant::now());
                 }

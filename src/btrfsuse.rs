@@ -130,6 +130,19 @@ fn own(folder: &Path, inside: &Path, subvolumes: &[PathBuf], found: &mut Vec<Str
 /// # Errors
 /// The top cannot be mounted, or `btrfs` does not answer.
 pub fn split(runner: &dyn Runner, run_dir: &Path, fs: &FileSystem) -> Result<Split, String> {
+    split_saying(runner, run_dir, fs, &|_| {})
+}
+
+/// [`split`] that says how far its long walk over the files is (V-761).
+///
+/// # Errors
+/// As [`split`].
+pub fn split_saying(
+    runner: &dyn Runner,
+    run_dir: &Path,
+    fs: &FileSystem,
+    say: &dyn Fn(&str),
+) -> Result<Split, String> {
     let dir = run_dir.join(format!("use-{}", std::process::id()));
     crate::fsutil::create_private_dir(&dir).map_err(|e| e.message().to_owned())?;
     let shown = dir.display().to_string();
@@ -181,7 +194,12 @@ pub fn split(runner: &dyn Runner, run_dir: &Path, fs: &FileSystem) -> Result<Spl
     .ok_or("btrfs printed no used data")?;
     let du = |names: &[String]| -> Result<u64, String> {
         let mut sum = 0;
-        for part in names.chunks(AT_ONCE) {
+        let parts = names.len().div_ceil(AT_ONCE);
+        for (at, part) in names.chunks(AT_ONCE).enumerate() {
+            // One call can take long: say it before.
+            if parts > 1 {
+                say(&format!("Reading the files, part {} of {parts}.", at + 1));
+            }
             let mut args = vec!["filesystem", "du", "-s", "--raw", "--"];
             args.extend(part.iter().map(String::as_str));
             sum += referenced(&run(runner, "btrfs", &args, LONG)?);

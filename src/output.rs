@@ -49,6 +49,10 @@ struct Out {
     file: Mutex<File>,
     /// A step of the night writes into the file of the night.
     step: bool,
+    /// For [`took`].
+    name: String,
+    state: PathBuf,
+    start: i64,
 }
 
 static OUT: OnceLock<Out> = OnceLock::new();
@@ -146,6 +150,9 @@ pub fn begin(args: &[String], paths: &Paths) {
     let _ = OUT.set(Out {
         file: Mutex::new(file),
         step,
+        name,
+        state: paths.state_dir(),
+        start: now(),
     });
 }
 
@@ -156,7 +163,30 @@ pub fn end(code: u8) {
     {
         let mark = if out.step { "done" } else { "end" };
         let _ = file.write_all(format!("#{mark} {} {code}\n", now()).as_bytes());
+        if code == 0 && !out.step {
+            remember(&out.state, &out.name, now() - out.start);
+        }
     }
+}
+
+/// V-761: how long a job took when it last ran through, so that a look at a
+/// running one can say how far it may be.
+fn remember(state: &Path, name: &str, seconds: i64) {
+    let _ = crate::fsutil::write_atomic(
+        &state.join(format!("took-{name}")),
+        format!("{seconds}\n").as_bytes(),
+        0o600,
+    );
+}
+
+/// What [`end`] noted of the last run that went through.
+#[must_use]
+pub fn took(paths: &Paths, name: &str) -> Option<i64> {
+    std::fs::read_to_string(paths.state_dir().join(format!("took-{name}")))
+        .ok()?
+        .trim()
+        .parse()
+        .ok()
 }
 
 /// From now on tools may write: without the secrets nothing they say is

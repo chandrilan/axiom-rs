@@ -8,9 +8,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - Nothing to do.
 
 ### New
+- The log of a container can show the last hour or 24 hours, and "Copy" takes what is shown (V-759).
+- "Copy" on the output of a job (V-760).
+- "axiom watch" says how long a job took last time; the space measurement says which of its three parts it is in (V-761).
 - **Command:** `axiom watch` names every job at work, also one that runs beside maintenance, and `axiom watch JOB` follows its output. (V-756)
 
 ### Changed
+- The storage page no longer draws the read and written curves per disk; they are under "Resources" (V-758).
 - **Web:** the line "Last scrub" is red only for a day when everything it found was repaired, like the state of the mirror; the numbers stay. (V-757)
 - **Web:** "Programs and logs" of a container has a button that copies all it shows. (V-755)
 

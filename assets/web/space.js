@@ -102,22 +102,6 @@ const fetchMap = async D => {
 };
 
 // ---- read and written
-// Under the pointer or finger a line stands where one is, with the time and
-// both rates of that quarter of an hour.
-const lines = (id, series, start) => {
-  const p = ['r', 'w'].map(k => series.filter(x => x[0] === `io.${k}.${id}`).map(x => [x[1], x[2]])), hi = Math.max(1, ...p.flat().map(x => x[1])), W = 600, H = 120, Y = v => H - 4 - Math.sqrt(v / hi) * (H - 12);
-  const c = s('svg', { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: 'none', class: 'rw', role: 'img', 'aria-label': tr`Read and written on ${nice(id)} in 24 hours` }, p.map((l, i) => l.length > 1 && s('path', { d: 'M' + l.map(x => (x[0] / 95 * W).toFixed(1) + ' ' + Y(x[1]).toFixed(1)).join('L'), fill: 'none', stroke: i ? 'var(--backup)' : 'var(--traffic)', 'stroke-width': 2, 'vector-effect': 'non-scaling-stroke' })));
-  const mark = s('path', { class: 'cursor', 'vector-effect': 'non-scaling-stroke' }), said = h('p', { class: 'dim at' }, '\u00a0');
-  c.append(mark);
-  c.onpointermove = c.onpointerdown = e => {
-    const m = c.getScreenCTM(); if (!m) return;
-    const x = (e.clientX - m.e) / m.a, i = Math.max(0, Math.min(95, Math.round(x / W * 95))), at = k => p[k].find(q => q[0] === i)?.[1];
-    mark.setAttribute('d', `M${i / 95 * W} 0V${H}`);
-    said.textContent = `${stamp(start + i * 900)} · ` + [at(0) === undefined ? '–' : tr`${size(at(0))}/s read`, at(1) === undefined ? '–' : tr`${size(at(1))}/s written`].join(', ');
-  };
-  c.onpointerleave = e => { if (e.pointerType === 'mouse') { mark.setAttribute('d', ''); said.textContent = '\u00a0' } };
-  return [c, said];
-};
 const loads = D => {
   const L = D.load, ids = D.disks.map(d => d.id).filter(id => L.day.some(x => x[0] === id)); $('loads').hidden = !ids.length; if (!ids.length) return;
   const all = ids.flatMap(id => L[span].filter(x => x[0] === id && x[1])).sort((a, b) => b[2] + b[3] - a[2] - a[3]), first = all[0];
@@ -126,7 +110,7 @@ const loads = D => {
   put('lolist', ids.map(id => {
     const list = L[span].filter(x => x[0] === id), whole = list.find(x => !x[1]) || [id, '', 0, 0], own = list.filter(x => x[1]).sort((a, b) => b[2] + b[3] - a[2] - a[3]), rest = ['', '', Math.max(0, whole[2] - sum(own, x => x[2])), Math.max(0, whole[3] - sum(own, x => x[3]))];
     const shown = own.slice(0, 6), other = own.slice(6), rows = [...shown.map(x => [nice(x[1]), x[2], x[3]]), other.length > 0 && [tr('Other services'), sum(other, x => x[2]), sum(other, x => x[3])], [tr('System and AXIOM'), rest[2], rest[3]]].filter(x => x && x[1] + x[2] > 0), top = Math.max(1, ...rows.map(x => x[1] + x[2]));
-    return h('div', {}, h('h3', {}, nice(id)), h('p', { class: 'legend' }, h('span', {}, h('i', { css: { background: 'var(--traffic)' } }), tr`${size(whole[2])} read`), h('span', {}, h('i', { css: { background: 'var(--backup)' } }), tr`${size(whole[3])} written`)), ...lines(id, D.measured.series, D.measured.start),
+    return h('div', {}, h('h3', {}, nice(id)), h('p', { class: 'legend' }, h('span', {}, h('i', { css: { background: 'var(--traffic)' } }), tr`${size(whole[2])} read`), h('span', {}, h('i', { css: { background: 'var(--backup)' } }), tr`${size(whole[3])} written`)),
       h('ul', { class: 'moved' }, rows.map(x => h('li', { title: tr`${size(x[1])} read` + ', ' + tr`${size(x[2])} written` }, h('span', {}, text(x[0])), h('div', { class: 'stack', css: { width: Math.max(1, (x[1] + x[2]) / top * 100) + '%' } }, x[1] > 0 && h('i', { css: { flex: x[1] + ' 1 0', background: 'var(--traffic)' } }), x[2] > 0 && h('i', { css: { flex: x[2] + ' 1 0', background: 'var(--backup)' } })), h('b', {}, size(x[1] + x[2]))))));
   }));
 };

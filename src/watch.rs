@@ -82,6 +82,13 @@ fn at_work(paths: &Paths, job: &str) -> Option<i64> {
     (alive && !text.lines().any(|l| l.starts_with("#end "))).then_some(since)
 }
 
+/// V-761: how long the last run that went through took.
+fn usual(paths: &Paths, job: &str) -> String {
+    crate::output::took(paths, job).map_or_else(String::new, |seconds| {
+        format!(" (last time {})", crate::timefmt::duration(seconds))
+    })
+}
+
 /// Every job that is at work, also one that runs beside maintenance.
 fn jobs(paths: &Paths) -> Vec<(String, i64)> {
     let mut found: Vec<(String, i64)> = std::fs::read_dir(crate::output::dir(paths))
@@ -124,6 +131,9 @@ pub fn follow_job(paths: &Paths, job: &str, out: &mut dyn Write, pause: &dyn Fn(
         );
         return false;
     }
+    if at_work(paths, job).is_some() {
+        let _ = writeln!(out, "\"{job}\" runs{}.", usual(paths, job));
+    }
     let mut at = 0;
     loop {
         let still = at_work(paths, job).is_some();
@@ -144,8 +154,9 @@ pub fn follow(paths: &Paths, out: &mut dyn Write, now: &dyn Fn() -> i64, pause: 
     for (name, since) in &others {
         let _ = writeln!(
             out,
-            "At work: {name}, {}. Its output: sudo axiom watch {name}",
-            crate::timefmt::duration((now() - since).max(0))
+            "At work: {name}, {}{}. Its output: sudo axiom watch {name}",
+            crate::timefmt::duration((now() - since).max(0)),
+            usual(paths, name)
         );
     }
     let Some(job) = running(paths, now()) else {
@@ -219,7 +230,7 @@ mod tests {
             );
         }));
         let text = String::from_utf8_lossy(&out);
-        assert!(text.starts_with("== walk\nhello\nbye\n"), "{text}");
+        assert!(text.contains("== walk\nhello\nbye\n"), "{text}");
     }
 
     #[test]
