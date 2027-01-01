@@ -140,6 +140,11 @@ const diskName = (d, id, called) => {
   const rest = [seen?.label || d.model, d.dev, port].filter(Boolean).join(' · ');
   return [h('b', {}, text(title)), h('small', { class: 'dim' }, text(d.serial || !d.last ? rest : tr('last seen here') + ': ' + rest))];
 };
+const mirrorOf = (D, p, called, by_dev) => {
+  const r = D.raid.find(x => x.name === p.name); if (!r) return null;
+  const lost = !r.active || (r.state || '').includes('_');
+  return h('dl', {}, h('dt', {}, r.members.map(m => by_dev(m) ? `${called(by_dev(m))} (${m})` : m).join(' + ')), h('dd', { class: lost ? 'lost' : 'dim' }, (lost ? '✕ ' : '✓ ') + (!r.active ? tr('stopped') : lost ? tr('a disk is missing') : tr('all disks present')) + (r.work ? ', ' + tr(WORK[r.work[0]] || r.work[0]) + ` (${fix(r.work[1], 1)} %)` : '')), AX.mirror(r).map(([t, x, bad]) => [h('dt', {}, t), h('dd', { class: bad ? 'lost' : '' }, x)]));
+};
 const pools = (D, smart, called, by_dev) => {
   const list = D.pools || [];
   $('poolsw').hidden = !list.length; if (!list.length) return;
@@ -160,7 +165,8 @@ const pools = (D, smart, called, by_dev) => {
         h('span', {}, bytes(all ? all - (used || 0) : null)), h('span', { class: p.scrub?.uncorrectable ? 'lost' : 'dim' }, scrubbed(p.scrub))),
       h('div', { class: 'scroll' }, h('table', {}, h('tr', {}, ['Disk', 'State', 'Size', 'Temperature', 'Read errors', 'Write errors', 'Checksum errors'].map(x => h('th', {}, tr(x)))),
         p.disks.map(d => { const id = by_dev(d.dev || d.name), temp = smart?.[id]?.at(-1)?.[1]; return h('tr', {}, h('td', {}, diskName(d, id, called)), h('td', { class: d.gone ? 'lost' : '' }, d.gone ? tr('missing') : 'ONLINE'), h('td', {}, d.size ? size(d.size) : '–'), h('td', {}, temp > 0 ? num(temp) + ' °C' : '–'), [d.read, d.write, d.checksum].map(x => h('td', { class: x ? 'lost' : '' }, count(x)))) }))),
-      p.scrub?.errors && h('p', { class: 'dim' }, text(tr`The last scrub found: ${p.scrub.errors}` + (p.scrub.corrected ? ', ' + tr`${num(p.scrub.corrected)} corrected` : '') + (p.scrub.uncorrectable ? ', ' + tr`${num(p.scrub.uncorrectable)} uncorrectable` : ''))));
+      // One place per Btrfs (V-765): its state and last scrub stand here.
+      mirrorOf(D, p, called, by_dev) || p.scrub?.errors && h('p', { class: 'dim' }, text(tr`The last scrub found: ${p.scrub.errors}` + (p.scrub.corrected ? ', ' + tr`${num(p.scrub.corrected)} corrected` : '') + (p.scrub.uncorrectable ? ', ' + tr`${num(p.scrub.uncorrectable)} uncorrectable` : ''))));
   }));
 };
 const health = (D, smart) => {
@@ -171,11 +177,10 @@ const health = (D, smart) => {
   const disks = Object.entries(smart || {}).map(([name, l]) => [name, l, l.at(-1)]).filter(x => D.at - x[2][0] < 30 * 86400), // The headline is for news: sectors that wait, or more replaced ones than
   // 30 days ago. A count that stays is only on the disk's card.
   waiting = disks.filter(x => x[2][3] > 0), grown = disks.filter(x => x[2][2] > (x[1].find(v => D.at - v[0] < 30 * 86400)?.[2] ?? x[2][2])), broken = D.raid.filter(r => !r.active || (r.state || '').includes('_'));
-  $('healthw').hidden = !disks.length && !D.raid.length; if ($('healthw').hidden) return;
+  $('healthw').hidden = !disks.length; if ($('healthw').hidden) return;
   // Errors Btrfs has counted are no good health either, whatever SMART says.
   const counted = (D.pools || []).find(p => p.disks.some(d => d.read || d.write || d.checksum) || p.scrub?.uncorrectable);
   $('heh').textContent = broken.length ? tr`The RAID ${broken[0].name} is missing a disk` : waiting.length ? tr`${called(waiting[0][0])} has sectors that wait for a check` : grown.length ? tr`${called(grown[0][0])} has new replaced sectors`: counted ? tr`Btrfs has counted errors on ${counted.id ? nice(counted.id) : counted.name}` : tr('The disks are in good health');
-  put('raids', D.raid.map(r => { const lost = !r.active || (r.state || '').includes('_'); return h('li', {}, h('span', {}, h('b', {}, tr`RAID ${r.name}`), h('small', {}, [r.level, r.members.map(m => by_dev(m) ? `${called(by_dev(m))} (${m})` : m).join(' + ')].filter(Boolean).join(', '))), h('span', { class: lost ? 'lost' : 'dim' }, (lost ? '✕ ' : '✓ ') + (!r.active ? tr('stopped') : lost ? tr('a disk is missing') : tr('all disks present')) + (r.work ? ', ' + tr(WORK[r.work[0]] || r.work[0]) + ` (${fix(r.work[1], 1)} %)` : '')), AX.mirror(r).length > 0 && h('dl', { css: { flexBasis: '100%' } }, AX.mirror(r).map(([t, x, bad]) => [h('dt', {}, t), h('dd', { class: bad ? 'lost' : '' }, x)]))) }));
   put('smarts', disks.map(([name, l, n]) => h('div', {}, h('h3', {}, text(called(name))), h('p', { class: 'dim' }, text([role(name)?.size && size(role(name).size), AX.build(role(name)), name.replaceAll('_', ' ')].filter(Boolean).join(' · '))), h('dl', {},
     n[1] > 0 && [h('dt', {}, 'Temperature'), h('dd', {}, l.length > 2 && spark(l.slice(-180).map(x => x[1]), 90, 26), num(n[1]) + ' °C')],
     n[4] > 0 && [h('dt', {}, 'Has been running'), h('dd', {}, n[4] >= 8766 ? tr`${fix(n[4] / 8766, 1)} years` : tr`${num(n[4] / 24)} days`)],

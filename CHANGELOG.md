@@ -14,6 +14,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Command:** `axiom watch` names every job at work, also one that runs beside maintenance, and `axiom watch JOB` follows its output. (V-756)
 
 ### Changed
+- **Web:** databases that do not answer share one line; on a phone a service takes two lines; the state and last scrub of a mirror stand with its pool only (V-763 to V-765).
 - The storage page no longer draws the read and written curves per disk; they are under "Resources" (V-758).
 - **Web:** the line "Last scrub" is red only for a day when everything it found was repaired, like the state of the mirror; the numbers stay. (V-757)
 - **Web:** "Programs and logs" of a container has a button that copies all it shows. (V-755)

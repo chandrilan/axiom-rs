@@ -854,8 +854,8 @@ const services = () => {
   put('selist', list.map(n => {
     const names = n.containers.map(c => c.name), update = D.versions.filter(v => v.new && names.includes(v.name)), restarts = falls(n.id, 'restart'), memory = falls(n.id, 'memory');
     return h('tr', {}, h('td', {}, symbol(n), ' ', h('a', { href: '#services/' + n.id, 'data-k': 'sv:' + n.id }, nice(n.id))), h('td', {}, h('span', { class: 'state', css: { '--s': `var(${STATE[stateNow(n)][0]})` } }, h('i'), STATE[stateNow(n)][1])),
-      h('td', {}, now['cpu:' + n.id] === undefined ? '–' : ofAll(now['cpu:' + n.id])), h('td', {}, now['mem:' + n.id] === undefined ? '–' : ram(now['mem:' + n.id])),
-      h('td', { class: restarts ? 'new' : 'dim' }, num(restarts)), h('td', { class: memory ? 'new' : 'dim' }, num(memory)), h('td', {}, update.length ? document.createTextNode(update.map(v => `${v.name} → ${v.latest}`).join(', ')) : '–'));
+      h('td', { class: now['cpu:' + n.id] === undefined ? 'nil' : '' }, now['cpu:' + n.id] === undefined ? '–' : ofAll(now['cpu:' + n.id])), h('td', { class: now['mem:' + n.id] === undefined ? 'nil' : '' }, now['mem:' + n.id] === undefined ? '–' : ram(now['mem:' + n.id])),
+      h('td', { class: restarts ? 'new' : 'dim nil' }, num(restarts)), h('td', { class: memory ? 'new' : 'dim nil' }, num(memory)), h('td', { class: update.length ? '' : 'nil' }, update.length ? document.createTextNode(update.map(v => `${v.name} → ${v.latest}`).join(', ')) : '–'));
   }));
   labelled('selist');
 };

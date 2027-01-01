@@ -4,7 +4,10 @@
 {
 const { h, put, $, num, fix, size, ram, date, tr, sum, nice, spark } = AX.ui;
 const WHY = { password: 'It asks for a password that its container does not name.', tool: 'Its container has no program to ask with.', silent: 'It gives no answer.' };
+const SILENT = { password: 'Password unknown: {0}', tool: 'No program to ask with: {0}', silent: 'No answer: {0}' };
 const opened = new Set(); let long = null;
+// One that gives nothing to show shares a line with the others (V-763).
+const mute = d => d.problem && !d.sizes.length && (d.connections || [null])[0] === null;
 const whole = d => d.sizes.filter(x => x[1] === ''), memory = d => /Redis|Valkey/.test(d.kind);
 // Bytes a month, from the last 30 days and at least one week.
 const growth = (d, x) => { const o = d.old.find(o => o[0] === x[0] && o[1] === x[1]), days = o ? (x[3] - o[3]) / 86400 : 0; return days >= 6.5 ? (x[2] - o[2]) / days * 30 : null };
@@ -35,7 +38,11 @@ const draw = D => {
   const at = Math.max(0, ...lists.map(x => x[3]));
   $('dbh').textContent = lists.length ? tr`${num(lists.length)} databases take ${size(sum(lists, x => x[2]))}` : tr('Databases');
   $('dbcap').textContent = tr('Sizes are measured once a day, connections every 15 minutes. Open a database to see its ten largest tables.') + (at ? ' ' + tr`Last measured on ${date(at)}.` : '');
-  put('dblist', all.map(d => one(d, all)));
+  const silent = Object.entries(SILENT).map(([why, said]) => {
+    const names = all.filter(d => mute(d) && (SILENT[d.problem] ? d.problem : 'silent') === why).map(d => title(d, all));
+    return names.length > 0 && h('p', { class: 'dim' }, document.createTextNode(AX.ui.tr(said).replace('{0}', names.join(', '))));
+  });
+  put('dblist', [all.filter(d => !mute(d)).map(d => one(d, all)), silent]);
 };
 AX.on('storage', async D => { draw(D); const L = await AX.ui.history(); if (L?.databases && L.databases !== long) { long = L.databases; if (AX.ui.view() === 'storage') draw(AX.ui.data()) } });
 }
