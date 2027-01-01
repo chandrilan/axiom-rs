@@ -8,7 +8,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - Nothing to do.
 
 ### New
-- **Web:** "All processes" under the services on the host lists every program with its path and container or unit, live, never with arguments (V-767).
+- **Web:** "All processes" under the processor and RAM charts lists every program with its path and container or unit, live, never with arguments (V-767).
 
 ### Changed
 - **Web:** "What uses the most" and "Power" on "Resources" are folded until they are opened.

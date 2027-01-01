@@ -487,7 +487,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Enlarge'), 'aria-label': tr('Enlarge') }, '⛶');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
+  // V-767: every process with its path, behind the second lock.
+  const procs = (id === 'cpu' || id === 'mem') && AX.ui.data().gate && h('button', { class: 'rmore', 'data-procs': id, 'data-k': 'procs:' + id }, tr('All processes') + ' ›');
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot, procs);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -589,7 +591,6 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       services.length > 0 && h('b', {}, tr('Services on the host')),
       services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('AXIOM: tick') : name === 'axiom-web' ? tr('AXIOM: web page') : jobName(name), x))),
       // V-767: every process with its path, behind the second lock.
-      host && (k === 'cpu' || k === 'mem') && AX.ui.data().gate && h('button', { class: 'rmore', 'data-procs': k, 'data-k': 'procs:' + id }, tr('All processes') + ' ›'),
     ].filter(Boolean));
   };
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.
