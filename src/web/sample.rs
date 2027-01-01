@@ -616,7 +616,12 @@ fn unit_name(unit: &str) -> String {
         _ if name.starts_with("run-") => return "systemd-run".to_owned(),
         _ => {}
     }
-    let name = name.trim_end_matches(|c: char| c.is_ascii_digit());
+    // A job of the schedule runs under its name, the time and the process:
+    // every run would be a new service otherwise.
+    let name = match name.strip_prefix("axiom-job-") {
+        Some(job) => job.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-'),
+        None => name.trim_end_matches(|c: char| c.is_ascii_digit()),
+    };
     name.trim_end_matches(['-', '@'])
         .chars()
         .filter(|c| !matches!(c, ',' | ';' | '='))
@@ -800,6 +805,15 @@ mod tests {
     /// Incident 2026-12-31: holes of one to two minutes in the curves that
     /// only have minute values, while the server ran: a run that came late
     /// left a minute out.
+    #[test]
+    fn a_job_of_the_schedule_is_called_by_its_name() {
+        assert_eq!(
+            unit_name("axiom-job-storage-scrub-1798779600-4711.service"),
+            "storage-scrub"
+        );
+        assert_eq!(unit_name("axiom-tick.service"), "axiom-tick");
+    }
+
     #[test]
     fn one_minute_without_a_measurement_is_filled_from_the_next() {
         let bench = crate::testing::Bench::new();
