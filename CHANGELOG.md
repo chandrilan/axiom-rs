@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** "Details" and an enlarged chart scroll to the first chart, not up to the heading and the choice of the time range.
+
 ## 0.60.2 (2026-12-31)
 
 ### Before the update

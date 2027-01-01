@@ -762,7 +762,12 @@ const enlarge = (name, id) => {
   const area = areas_of().find(a => a[0] === detail);
   big = area ? [...area[1], ...area[2]] : [id];
   $('bigview').classList.toggle('details', !!area);
-  paint(); $('resw').scrollIntoView();
+  paint();
+  // To the first chart, not up to the heading and the choice of the range;
+  // where the bar stays on screen, the chart begins below it.
+  const bar = $('resbar');
+  $('bigview').style.scrollMarginTop = getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight + 'px' : '';
+  $('bigview').scrollIntoView();
   // On a phone one chart takes the whole screen, without the bars of the browser.
   if (!area && matchMedia('(max-width:860px),(pointer:coarse)').matches) $('bigview').requestFullscreen?.().then(() => { filled = true }).catch(() => {});
 };
