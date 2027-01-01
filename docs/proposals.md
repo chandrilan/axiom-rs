@@ -13,7 +13,8 @@ What no row below says. Delete an entry when it is done or decided.
 - **Goal:** what goes out of the server and what comes in is readable at a glance, with values, apart from each other; traffic between containers never in the same picture. Container and project views are as clear as the others, and every explanation fits the view shown, in all of the monitoring. Open: the operator's judgement after the release.
 - **Not yet looked at:** the new views with real data on a phone; explanations outside the view "Resources".
 - **Release:** only after a batch of changes, not after each one. The AI starts the release workflow, never the operator (operator 2026-12-31).
-- **After V-737 to V-741:** a release follows.
+- **V-751 and V-752:** approved, but not to be built until the operator says so (2027-01-01).
+- **Not proven in use:** what came with 0.60.0 to 0.60.2 is tested against recorded output only.
 - **Line speed:** a detail of the installation, see `docker-stacks`.
 
 ## Active
