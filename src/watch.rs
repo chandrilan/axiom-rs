@@ -69,14 +69,93 @@ fn newer(path: &std::path::Path, from: &mut u64) -> String {
     String::from_utf8_lossy(&bytes[..whole]).into_owned()
 }
 
-/// Follows the run until it ends.
-pub fn follow(paths: &Paths, out: &mut dyn Write, now: &dyn Fn() -> i64, pause: &dyn Fn(Duration)) {
-    let Some(job) = running(paths, now()) else {
+/// V-756: when the run in the output file of a job began and its process,
+/// if it has not ended.
+fn at_work(paths: &Paths, job: &str) -> Option<i64> {
+    let text = std::fs::read(crate::output::dir(paths).join(job)).ok()?;
+    let text = String::from_utf8_lossy(&text);
+    let mut words = text.lines().next()?.strip_prefix("#run ")?.split(' ');
+    let (since, pid) = (words.next()?.parse().ok()?, words.next()?);
+    let alive = !pid.is_empty()
+        && pid.bytes().all(|b| b.is_ascii_digit())
+        && paths.proc_dir().join(pid).exists();
+    (alive && !text.lines().any(|l| l.starts_with("#end "))).then_some(since)
+}
+
+/// Every job that is at work, also one that runs beside maintenance.
+fn jobs(paths: &Paths) -> Vec<(String, i64)> {
+    let mut found: Vec<(String, i64)> = std::fs::read_dir(crate::output::dir(paths))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        // The cockpit always runs.
+        .filter(|name| name != "web" && crate::scripts::valid_name(name))
+        .filter_map(|name| at_work(paths, &name).map(|since| (name, since)))
+        .collect();
+    found.sort();
+    found
+}
+
+/// The output of one job as a person reads it: the marks become headings.
+fn readable(text: &str) -> String {
+    text.lines()
+        .filter_map(|line| {
+            if let Some(step) = line.strip_prefix("#step ") {
+                step.split_once(' ').map(|(_, name)| format!("== {name}\n"))
+            } else if line.starts_with('#') {
+                None
+            } else {
+                Some(format!("{line}\n"))
+            }
+        })
+        .collect()
+}
+
+/// `axiom watch JOB`: the output of that job until it ends.
+/// `false`: there is no output of such a job.
+#[must_use]
+pub fn follow_job(paths: &Paths, job: &str, out: &mut dyn Write, pause: &dyn Fn(Duration)) -> bool {
+    let file = crate::output::dir(paths).join(job);
+    if !crate::scripts::valid_name(job) || !file.is_file() {
         let _ = writeln!(
             out,
-            "Nothing runs now. The last lines: sudo tail -n 50 {}",
-            paths.log_file().display()
+            "No output of \"{job}\" since the last start. 'sudo axiom watch' lists what runs."
         );
+        return false;
+    }
+    let mut at = 0;
+    loop {
+        let still = at_work(paths, job).is_some();
+        let _ = out.write_all(readable(&newer(&file, &mut at)).as_bytes());
+        let _ = out.flush();
+        if !still {
+            break;
+        }
+        pause(Duration::from_secs(1));
+    }
+    let _ = writeln!(out, "\n\"{job}\" is not running.");
+    true
+}
+
+/// Names what is at work and follows the run that holds the maintenance.
+pub fn follow(paths: &Paths, out: &mut dyn Write, now: &dyn Fn() -> i64, pause: &dyn Fn(Duration)) {
+    let others = jobs(paths);
+    for (name, since) in &others {
+        let _ = writeln!(
+            out,
+            "At work: {name}, {}. Its output: sudo axiom watch {name}",
+            crate::timefmt::duration((now() - since).max(0))
+        );
+    }
+    let Some(job) = running(paths, now()) else {
+        if others.is_empty() {
+            let _ = writeln!(
+                out,
+                "Nothing runs now. The last lines: sudo tail -n 50 {}",
+                paths.log_file().display()
+            );
+        }
         return;
     };
     let _ = writeln!(out, "Running: {job}. Ctrl+C ends only this look.\n");
@@ -115,6 +194,33 @@ pub fn follow(paths: &Paths, out: &mut dyn Write, now: &dyn Fn() -> i64, pause: 
 mod tests {
     use super::*;
     use crate::testing::Bench;
+
+    #[test]
+    fn every_job_at_work_is_named_and_its_output_can_be_read() {
+        // V-756.
+        let bench = Bench::new();
+        let paths = &bench.paths;
+        bench.write("proc/42/stat", "");
+        bench.write(
+            "run/axiom/output/web-space",
+            "#run 40 42 r\n#step 41 walk\nhello\n",
+        );
+        bench.write("run/axiom/output/backup", "#run 1 42 r\n#end 2 0\n");
+        let mut out = Vec::new();
+        follow(paths, &mut out, &|| 100, &|_| {});
+        let text = String::from_utf8_lossy(&out).into_owned();
+        assert!(text.contains("At work: web-space"), "{text}");
+        assert!(!text.contains("backup") && !text.contains("Nothing runs"));
+        let mut out = Vec::new();
+        assert!(follow_job(paths, "web-space", &mut out, &|_| {
+            bench.write(
+                "run/axiom/output/web-space",
+                "#run 40 42 r\n#step 41 walk\nhello\nbye\n#end 50 0\n",
+            );
+        }));
+        let text = String::from_utf8_lossy(&out);
+        assert!(text.starts_with("== walk\nhello\nbye\n"), "{text}");
+    }
 
     #[test]
     fn a_look_names_the_run_follows_its_log_and_ends_with_it() {

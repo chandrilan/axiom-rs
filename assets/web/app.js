@@ -118,7 +118,9 @@ AX.mirror = r => {
   if (s?.state === 'running') rows.push(['Running now', tr('scrub') + part(s.percent) + (s.left ? ', ' + tr`${s.left} left` : ''), false]);
   else if (s) {
     const found = s.errors ? [s.errors, s.corrected ? tr`${num(s.corrected)} repaired` : '', s.uncorrectable ? tr`${num(s.uncorrectable)} not repairable` : ''].filter(Boolean).join(', ') : tr('no errors');
-    rows.push(['Last scrub', [s.at ? stamp(s.at) : '', s.state === 'finished' ? '' : tr(s.state), found].filter(Boolean).join(', '), !!s.errors || s.state !== 'finished']);
+    // Red like the state (V-671): what was all repaired is news for a day.
+    const old = s.corrected && !s.uncorrectable && D.at - s.at > 86400;
+    rows.push(['Last scrub', [s.at ? stamp(s.at) : '', s.state === 'finished' ? '' : tr(s.state), found].filter(Boolean).join(', '), !!s.errors && !old || s.state !== 'finished']);
   } else if (r.scrub === null) rows.push(['Last scrub', tr('none yet'), false]);
   const next = s?.state !== 'running' && (D.jobs || []).find(j => j.name === 'storage-scrub');
   if (next && r.scrub !== undefined) rows.push(['Next scrub', stamp(next.at), false]);

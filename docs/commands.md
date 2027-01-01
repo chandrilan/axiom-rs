@@ -18,11 +18,12 @@ State of everything at a glance (server and Pi)
 
 ### `axiom watch`
 
-Look into the run that is active now (server and Pi)
+Look into what runs now (server and Pi)
 
 | Command | Does |
 |---|---|
-| `axiom watch` | Which one, since when, and its log as it grows; Ctrl+C ends only the look |
+| `axiom watch` | Every job at work, and the log of a maintenance run as it grows; Ctrl+C ends only the look |
+| `axiom watch JOB` | The output of one job, as it grows while it runs |
 
 ### `axiom check`
 

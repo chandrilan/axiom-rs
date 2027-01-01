@@ -639,7 +639,11 @@ mod tests {
     fn a_wrong_subcommand_shows_the_page_of_its_command() {
         for command in help::COMMANDS {
             // These take free words or have messages of their own.
-            if ["schedule", "tick", "script", "restart", "start", "stop"].contains(&command.name) {
+            if [
+                "schedule", "tick", "script", "restart", "start", "stop", "watch",
+            ]
+            .contains(&command.name)
+            {
                 continue;
             }
             let (code, _, err) = run_args(&[command.name, "frobnicate"]);

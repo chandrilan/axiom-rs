@@ -79,12 +79,15 @@ pub(super) const COMMANDS: &[Command] = &[
         "watch",
         "LOOK (changes nothing unless said)",
         BOTH,
-        "Look into the run that is active now",
-        [(
-            "",
-            "Which one, since when, and its log as it grows; Ctrl+C ends only the look"
-        )],
-        ["sudo axiom watch"]
+        "Look into what runs now",
+        [
+            (
+                "",
+                "Every job at work, and the log of a maintenance run as it grows; Ctrl+C ends only the look"
+            ),
+            ("JOB", "The output of one job, as it grows while it runs")
+        ],
+        ["sudo axiom watch", "sudo axiom watch web-space"]
     ),
     command!(
         "check",

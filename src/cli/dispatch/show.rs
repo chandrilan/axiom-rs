@@ -30,6 +30,15 @@ pub(super) fn state(call: &Call<'_>, out: &mut dyn Write, err: &mut dyn Write) -
                 Err(error) => fail(err, &error),
             }
         }
+        ["watch", job] => match require_root(owner) {
+            Ok(()) => u8::from(!crate::watch::follow_job(
+                paths,
+                job,
+                out,
+                &std::thread::sleep,
+            )),
+            Err(error) => fail(err, &error),
+        },
         ["watch"] => match require_root(owner) {
             Ok(()) => {
                 crate::watch::follow(
