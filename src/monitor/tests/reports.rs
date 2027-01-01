@@ -868,9 +868,11 @@ fn the_nightly_report_names_what_is_open_but_not_what_the_night_settles() {
         .save(&b.paths.state_dir().join("monitor-state.tsv"))
         .unwrap();
     assert_eq!(
-        monitor::open_summary(&b.paths, &berlin()),
+        monitor::open_summary(&b.paths, &berlin(), NOW - 86_400),
         "container x (since 10.12.)"
     );
+    // What was there before the last report is not named again (V-766).
+    assert_eq!(monitor::open_summary(&b.paths, &berlin(), NOW), "");
     // The night of a real server (anonymized): dismissed findings were
     // named again every night.
     let night = "health:kernel:io-error";
@@ -889,7 +891,7 @@ fn the_nightly_report_names_what_is_open_but_not_what_the_night_settles() {
     assert!(crate::monitor::muted::Muted::dismiss(&b.paths, night).unwrap());
     assert!(crate::monitor::muted::Muted::add(&b.paths, "log:authelia", NOW).unwrap());
     assert_eq!(
-        monitor::open_summary(&b.paths, &berlin()),
+        monitor::open_summary(&b.paths, &berlin(), NOW - 86_400),
         "container x (since 10.12.)"
     );
 }

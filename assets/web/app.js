@@ -939,7 +939,7 @@ const age = () => {
   // Just opened, the data may be some minutes old: the new one is on its way.
   if (!D) return; const old = Date.now() / 1000 - D.at, due = old > (D.gate ? 660 : 240) || old > 240 && Date.now() - visible > 90000, busy = waiting && old > FRESH && lost <= 2, e = $('age'); e.className = busy ? 'busy' : due || lost > 2 ? 'late' : '';
   if (lost > 2) e.replaceChildren(tr('No connection, or locked'), h('button', { on: { click: () => location.reload() } }, 'Load again'));
-  else e.textContent = busy ? tr`Loading new data (${long(old)} old)` : due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
+  else e.textContent = busy ? (matchMedia('(max-width:640px)').matches ? tr`${long(old)} old` : tr`Loading new data (${long(old)} old)`) : due ? tr`Data stands still since ${clock(D.at)}` : AX.streaming && old <= 240 ? tr('Live') : tr`As of ${clock(D.at)}`;
   uptime(!busy && (due || lost > 2)); $('up').classList.toggle('still', !!busy);
 };
 // Since when the server runs, on every page; not while the data is old.

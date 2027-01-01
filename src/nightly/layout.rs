@@ -249,7 +249,7 @@ fn collect(facts: &str) -> Result<Collected, LayoutError> {
                 "Monitoring recovered since the last report: {value}"
             )),
             "monitor_open" if !value.is_empty() => {
-                c.hints.push(format!("Still open: {value}"));
+                c.hints.push(format!("Newly open: {value}"));
             }
             "alerts_suppressed" if !value.is_empty() => {
                 c.hints.push(format!("Alerts not repeated: {value}"));

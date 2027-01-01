@@ -677,14 +677,15 @@ impl Reporter<'_> {
     }
 }
 
-/// The open problems for the nightly report (V-227), as
+/// The problems that arose since `since` and are open, for the nightly report
+/// (V-227), as
 /// `container x (since 20.12.), ...`; empty if there are none. What the night
 /// itself settles or reports (`run:`, `backup:`, `job:nightly`) is left out:
 /// the monitor has not looked at it since. So are the findings of the version
 /// watcher (V-318): they have their own room. And what the operator muted or
 /// dismissed is not said again.
 #[must_use]
-pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
+pub fn open_summary(paths: &Paths, zone: &TimeZone, since: i64) -> String {
     const SHOWN: usize = 12;
     let (store, _) = Store::load(&state_file(paths, "monitor-state.tsv"));
     let muted = super::muted::Muted::load(paths);
@@ -693,6 +694,8 @@ pub fn open_summary(paths: &Paths, zone: &TimeZone) -> String {
         .iter()
         .filter(|(k, e)| {
             e.open()
+                // V-766: what was there at the last report is no news.
+                && e.first > since
                 && !k.starts_with("run:")
                 && !k.starts_with("backup:")
                 && !k.starts_with(VERSIONS_PREFIX)

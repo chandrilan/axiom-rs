@@ -52,9 +52,11 @@ const power = D => {
   const M = D.measured, now = Object.fromEntries(M.now), key = now['power.board'] === undefined ? 'power.cpu' : 'power.board', p = M.series.filter(x => x[0] === key).map(x => [M.start + x[1] * M.bin, x[2]]).sort((a, b) => a[0] - b[0]);
   $('power').hidden = now[key] === undefined && !p.length; if ($('power').hidden) return;
   const mean = p.length ? sum(p, x => x[1]) / p.length : now[key];
-  $('poh').textContent = key === 'power.cpu' ? tr`The processor takes ${watt(now[key] ?? mean)}` : tr`The board takes ${watt(now[key] ?? mean)}`;
+  $('poh').textContent = watt(now[key] ?? mean);
   put('pofacts', [[watt(mean), 'on average in 24 hours'], [fix(mean * .024, 2) + ' kWh', 'a day'], [num(mean * 8.766) + ' kWh', 'a year at this rate'], now['power.ram'] !== undefined && [watt(now['power.ram']), 'the RAM']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
   AX.ui.area('poc', p, 'var(--backup)', watt);
+  // Folded, the chart has no width: it is drawn when it is opened.
+  $('powfold').ontoggle = () => AX.ui.area('poc', p, 'var(--backup)', watt);
 };
 
 AX.on('services', falls);

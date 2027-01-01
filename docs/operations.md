@@ -66,7 +66,7 @@ Failed changing runs leave **incidents** (`incident-*.txt` in the state director
 Matrix (directly over HTTP) → mail → file in `undelivered/`; an alert that Matrix does not accept also goes to ntfy (`NTFY_URL`, optional). Without Matrix: mail, then ntfy ([message channels](configuration.md#message-channels)). The monitor resends what lies in `undelivered/` as soon as a way works again. What went out only by e-mail or ntfy because Matrix did not take it is handed on to Matrix later, marked "(late)" with the time it was sent. In Matrix there are two rooms: info and alert.
 
 - The monitor reports only after a number of failures in a row (`MONITOR_THRESHOLD`).
-- It reminds only when data is at risk, all in one message at most once per `MONITOR_REMIND_HOURS`; the rest appears as "Still open" in the nightly report (without version findings; Pi: a weekly reminder).
+- It reminds only when data is at risk, all in one message at most once per `MONITOR_REMIND_HOURS`; what is new since the last nightly report appears there as "Newly open" (without version findings; Pi: a weekly reminder).
 - A flapping check gives one alert, the nightly report counts the rest; an all-clear comes on its own only after more than a day.
 - Alerts of the nightly run are collected at the top of the nightly report; only what cannot wait comes at once (a service does not start, the backup disk is full, a call stands still).
 - `axiom notify history 30d` shows what came how often.

@@ -288,7 +288,7 @@ fn recoveries_of_the_monitor_stand_in_one_line_and_apps_with_their_version() {
          app_update\tcalendar|5.0.1\napp_update\tdeck|garbled version\n",
     );
     assert!(
-        text.contains("Still open: container x (since 10.12.)")
+        text.contains("Newly open: container x (since 10.12.)")
             && text.contains("Alerts not repeated: A failed (2 times)"),
         "{text}"
     );

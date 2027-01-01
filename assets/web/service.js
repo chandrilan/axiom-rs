@@ -79,6 +79,7 @@ let showing = '';
 const show = name => {
   showing = name;
   shut(); const box = $('logtext'); $('logh').textContent = name; box.textContent = tr('One moment.');
+  $('logrange').hidden = $('logtext').hidden = false;
   put('logprocs'); $('logcopy').textContent = tr('Copy');
   $('logdlg').showModal();
   tail = new EventSource('/gate/live/stream?logs=' + encodeURIComponent(name) + ($('logrange').value && '&since=' + $('logrange').value));
@@ -93,6 +94,21 @@ $('logcopy').addEventListener('click', async () => {
   const text = [$('logh').textContent, [...$('logprocs').querySelectorAll('li')].map(li => [...li.children].map(c => c.textContent).join('  ')).join('\n'), $('logtext').textContent].filter(Boolean).join('\n\n');
   try { await navigator.clipboard.writeText(text); $('logcopy').textContent = tr('Copied') } catch { $('logcopy').textContent = tr('Not copied') }
 });
+// V-767: every process of the server, by what the chart looked at shows.
+const processes = by => {
+  shut();
+  $('logh').textContent = tr('Processes on the server'); $('logrange').hidden = $('logtext').hidden = true; $('logtext').textContent = '';
+  put('logprocs'); $('logcopy').textContent = tr('Copy');
+  $('logdlg').showModal();
+  tail = new EventSource('/gate/live/stream?logs=_host');
+  tail.addEventListener('procs', e => {
+    const cores = near?.cores || 1, mem = by === 'mem';
+    const list = JSON.parse(e.data).p.sort((a, b) => mem ? b[2] - a[2] : (b[1] ?? 0) - (a[1] ?? 0) || b[2] - a[2]);
+    put('logprocs', h('ul', { class: 'rows procs' }, list.map(([path, share, bytes, count, unit]) => h('li', {}, h('span', {}, h('b', {}, text(path)), h('small', { class: 'dim' }, text([unit, count > 1 && `× ${count}`].filter(Boolean).join(' ')))), h('span', {}, mem ? ram(bytes) : share === null ? '…' : fix(share / cores, share / cores < 10 ? 1 : 0) + ' %')))));
+  });
+  tail.onerror = () => { if (tail?.readyState === 2) put('logprocs', h('p', {}, tr('No answer. The second lock has to be open.'))) };
+};
+document.addEventListener('click', e => { const b = e.target.closest?.('[data-procs]'); if (b) processes(b.dataset.procs) });
 $('logrange').addEventListener('change', () => { if (showing) { $('logdlg').close(); show(showing) } });
 $('logshut').addEventListener('click', () => $('logdlg').close());
 $('logdlg').addEventListener('close', shut);

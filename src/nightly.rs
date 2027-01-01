@@ -620,7 +620,12 @@ impl Nightly<'_> {
             ),
             (
                 "monitor_open",
-                crate::monitor::open_summary(self.paths, &self.zone),
+                crate::monitor::open_summary(
+                    self.paths,
+                    &self.zone,
+                    // A day and an hour: twice rather than never.
+                    self.now() - 25 * 3600,
+                ),
             ),
             (
                 "alerts_suppressed",

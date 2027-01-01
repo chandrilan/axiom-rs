@@ -7,7 +7,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Before the update
 - Nothing to do.
 
+### New
+- **Web:** "All processes" under the services on the host lists every program with its path and container or unit, live, never with arguments (V-767).
+
 ### Changed
+- **Web:** "What uses the most" and "Power" on "Resources" are folded until they are opened.
+- The night report names only what is newly open since the last one (V-766).
+- **Web:** on a phone the page's name is the title and the state stands below it; a tap no longer draws a square behind round buttons.
 - **Web:** writing the cockpit page is its own line among the services on the host, apart from the tick (V-768).
 
 ### Fixed
