@@ -54,7 +54,9 @@ fn used(dir: &Path) -> Option<(String, Use)> {
     let used = Use {
         ticks,
         disk: field(&io, "read_bytes:") + field(&io, "write_bytes:"),
-        memory: field(&status, "VmRSS:") * 1024,
+        // Only what is its own: counted with what is shared, 43 processes of
+        // one program would hold more than their service.
+        memory: field(&status, "RssAnon:") * 1024,
         swap: field(&status, "VmSwap:") * 1024,
     };
     Some((name, used))
@@ -102,6 +104,18 @@ fn unit(cgroup: &str, containers: &BTreeMap<String, String>) -> String {
         None if last.is_empty() => String::new(),
         None => unit_name(last),
     }
+}
+
+/// [`unit`], but the page job of the schedule, which runs in the unit of the
+/// timer, is its own line, as in the charts (V-768).
+fn owner(dir: &Path, cgroup: &str, containers: &BTreeMap<String, String>) -> String {
+    let found = unit(cgroup, containers);
+    let page = found == "axiom-tick"
+        && fs::read(dir.join("cmdline")).is_ok_and(|c| {
+            let mut words = c.split(|b| *b == 0).skip(1);
+            words.next() == Some(b"web") && words.next() == Some(b"update")
+        });
+    if page { "axiom-web".to_owned() } else { found }
 }
 
 /// The path of the program; a thread of the kernel has no file and is named
@@ -153,7 +167,10 @@ fn gather(
         let old = before.get(&pid).copied().unwrap_or_default();
         let cgroup = fs::read_to_string(entry.path().join("cgroup")).unwrap_or_default();
         let (of, count) = found
-            .entry((path(&entry.path(), &name), unit(&cgroup, containers)))
+            .entry((
+                path(&entry.path(), &name),
+                owner(&entry.path(), &cgroup, containers),
+            ))
             .or_default();
         of.ticks += used.ticks.saturating_sub(old.0);
         of.disk += used.disk.saturating_sub(old.1);
@@ -430,6 +447,17 @@ mod tests {
     }
 
     #[test]
+    fn the_page_job_of_the_timer_is_its_own_line() {
+        let b = Bench::new();
+        let dir = b.paths.proc_dir().join("9");
+        let cgroup = "0::/system.slice/axiom-tick.service\n";
+        b.write("proc/9/cmdline", "axiom\0web\0update\0");
+        assert_eq!(owner(&dir, cgroup, &BTreeMap::new()), "axiom-web");
+        b.write("proc/9/cmdline", "axiom\0schedule\0tick\0");
+        assert_eq!(owner(&dir, cgroup, &BTreeMap::new()), "axiom-tick");
+    }
+
+    #[test]
     fn a_minute_is_kept_with_paths_and_owners_for_seven_days() {
         let b = Bench::new();
         let zone = jiff::tz::TimeZone::UTC;
@@ -452,7 +480,7 @@ mod tests {
         );
         let stat = |ticks: u64| format!("7 (srv) S 1 7 7 0 -1 0 0 0 0 0 {ticks} 0 0 0 20\n");
         b.write("proc/7/stat", &stat(100));
-        b.write("proc/7/status", "VmRSS:\t  4 kB\n");
+        b.write("proc/7/status", "RssAnon:\t  4 kB\n");
         b.write("proc/7/cgroup", "0::/system.slice/docker-ab12.scope\n");
         let old = dir(&b.paths).join("procs");
         fs::create_dir_all(&old).unwrap();

@@ -9,6 +9,8 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 - **Web:** in the list of a point: what no program accounts for is called "Short-lived processes", rows at 0.0 % are folded again, and the time of the looks is weighed to the point. In the ranges of seconds swap, disks and waiting of the services of the host are no longer left out. "Kernel and short-lived" in the Host view has a colour that does not look like a gap.
+- **Web:** a list that is scrolled stays where it is when new values arrive.
+- **Web:** the RAM of a program counts only what is its own, so programs no longer add up to more than their service; the rest is named as shared memory and file cache. The programs of the page job stand under "AXIOM: web page".
 
 ## 0.67.0 (2027-01-01)
 

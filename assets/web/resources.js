@@ -699,7 +699,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const left = x.value - sum(found, f => f.value), most = found[0]?.value || 1;
       const line = (name, small, value, share) => h('li', {}, h('span', {}, document.createTextNode(name), small && h('small', { class: 'dim' }, document.createTextNode(small))), h('em', {}, unit(value)), share !== null && h('i', { css: { '--w': share + '%', '--c': x.col } }));
       return h('ul', { class: 'procs' }, found.map(f => line(f.path, [f.count > 1 && `× ${f.count}`, notes.day && tr`peak ${unit(f.most[column] / per)}`].filter(Boolean).join(' · '), f.value, f.value / most * 100)),
-        notes.list.length > 0 && left > x.value * .05 && line(tr('Short-lived processes'), '', left, null),
+        notes.list.length > 0 && left > x.value * .05 && line(tr(id === 'cpu' ? 'Short-lived processes' : id === 'mem' ? 'Shared memory and file cache' : 'Not assigned to a program'), '', left, null),
         !notes.list.length && h('li', { class: 'dim' }, tr('No programs were noted for this time.')));
     };
     const pick_ = name => { show = name === 'host' ? 'host' : 'container'; keep('axiom-show', show); chosen = ''; turned.clear(); paint() };
@@ -868,6 +868,9 @@ const paint = () => {
   // A listed moment that left the range takes its list along.
   if (held && heldAt(v) === null) { held = null; every = false }
   if (held && !pointed) cursor = heldAt(v);
+  // Every value builds the charts anew: the page and the lists stay where they
+  // were scrolled to.
+  const scrolled = [scrollY, $('bigview').scrollTop, [...document.querySelectorAll('.rall:not([hidden])')].map(e => e.scrollTop)];
   const built = new Map(CHARTS.filter(c => show === 'container' || show === 'project' || c[0] !== 'netc').map(c => [c[0], chart(v, c)]).filter(x => x[1]));
   if (built.has('net') || built.has('nethome')) built.delete('netall');
   const areas = areas_of(), made = [];
@@ -895,6 +898,9 @@ const paint = () => {
   for (const d of drawn) d(cursor);
   if (open && !detail) fit(large);
   ranking(v);
+  document.querySelectorAll('.rall:not([hidden])').forEach((e, n) => { e.scrollTop = scrolled[2][n] || 0 });
+  $('bigview').scrollTop = scrolled[1];
+  if (Math.abs(scrollY - scrolled[0]) > 1) scrollTo(scrollX, scrolled[0]);
 };
 
 const read = async name => { const r = await fetch(name, { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status); return r.json() };
