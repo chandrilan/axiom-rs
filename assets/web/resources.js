@@ -262,9 +262,10 @@ const seconds = whole => {
       const part = Math.min(t, start + (i + 1) * step) - Math.max(from, start + i * step); if (part <= 0) continue;
       COLUMNS.forEach((k, c) => { if (r[c + 1] !== null) add(k, i, r[c + 1], part) });
       for (const [name, of] of Object.entries(r[COLUMNS.length + 1] || {})) {
-        // "@name" is a service of the host, with processor and RAM.
+        // "@name" is a service of the host: as a container, without both ways
+        // of the network.
         const unit = name[0] === '@';
-        EACH.slice(0, unit ? 2 : EACH.length).forEach((k, c) => { if (of[c] !== null) add(unit ? `u.${k}:${name.slice(1)}` : `c.${k}:${name}`, i, of[c], part) });
+        EACH.slice(0, unit ? 6 : EACH.length).forEach((k, c) => { if (of[c] !== null) add(unit ? `u.${k}:${name.slice(1)}` : `c.${k}:${name}`, i, of[c], part) });
       }
     }
   }
@@ -379,6 +380,8 @@ const known = list => list.filter(x => x !== null && x !== undefined);
 const section = (v, i) => ({ from: Math.round(v.start + i * v.step), long: v.step });
 // The charts of what is noted for each program, and its column in a minute.
 const PROCS = { cpu: 0, mem: 1, swap: 2, disk: 3 };
+// Whether the rows at 0.0 % are unfolded.
+let idleOpen = false;
 // Rows of a list that are opened or shut against the rule: the five largest
 // are open.
 const turned = new Set();
@@ -408,11 +411,12 @@ const programs = asked_ => {
     const looks = file(`/gate/live/programs?from=${sec.from}&to=${Math.ceil(sec.from + sec.long)}`, sec.from + sec.long > now - 20);
     if (looks === undefined) return;
     if (looks?.length) {
-      const whole = sum(looks, x => x[1]);
-      for (const [, seconds, list] of looks) for (const [path, cpu, mem, count, unit, swap, disk] of list) {
-        const all = [cpu, mem, swap, disk]; add(path, unit, count, all.map(x => x * seconds / whole), all);
+      const part = ([t, seconds]) => Math.max(0, Math.min(t, sec.from + sec.long) - Math.max(t - seconds, sec.from));
+      const within = looks.filter(x => part(x) > 0), whole = sum(within, part) || 1;
+      for (const look of within) for (const [path, cpu, mem, count, unit, swap, disk] of look[2]) {
+        const all = [cpu, mem, swap, disk]; add(path, unit, count, all.map(x => x * part(look) / whole), all);
       }
-      return { day: false, measured: whole, list: [...found.values()] };
+      return { day: false, measured: sum(within, x => x[1]), list: [...found.values()] };
     }
   }
   if (sec.long < 60) sec = { from: sec.from - sec.from % 60, long: 60 };
@@ -645,6 +649,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (!q && top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       if (listed) {
         const n = held?.id === id ? heldAt(v) : null; listed.hidden = n === null;
+        foot.hidden = n !== null;
         if (n !== null) { fill(listed, n, true); listed.style.top = svg.parentNode.offsetTop + svg.parentNode.offsetHeight + 'px' }
       }
       // Under the pointer the value of that moment, else the newest.
@@ -694,8 +699,8 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const left = x.value - sum(found, f => f.value), most = found[0]?.value || 1;
       const line = (name, small, value, share) => h('li', {}, h('span', {}, document.createTextNode(name), small && h('small', { class: 'dim' }, document.createTextNode(small))), h('em', {}, unit(value)), share !== null && h('i', { css: { '--w': share + '%', '--c': x.col } }));
       return h('ul', { class: 'procs' }, found.map(f => line(f.path, [f.count > 1 && `× ${f.count}`, notes.day && tr`peak ${unit(f.most[column] / per)}`].filter(Boolean).join(' · '), f.value, f.value / most * 100)),
-        found.length > 0 && left > x.value * .05 && line(tr('Other processes'), '', left, null),
-        !found.length && h('li', { class: 'dim' }, tr('No programs were noted for this time.')));
+        notes.list.length > 0 && left > x.value * .05 && line(tr('Short-lived processes'), '', left, null),
+        !notes.list.length && h('li', { class: 'dim' }, tr('No programs were noted for this time.')));
     };
     const pick_ = name => { show = name === 'host' ? 'host' : 'container'; keep('axiom-show', show); chosen = ''; turned.clear(); paint() };
     const li = (x, n) => {
@@ -707,7 +712,8 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const bar = h('b', { css: { '--w': Math.max(0, x.value) / top * 100 + '%', '--c': x.col || 'var(--gone)' } });
       return h('li', {}, tap ? h('button', { 'data-k': `row:${id}:${x.name}`, 'aria-expanded': has ? String(open) : null, on: { click: tap } }, inside, h('u', {}, view ? '›' : open ? '▾' : '▸')) : inside, bar, open && below(x));
     };
-    const count = !all ? 15 : narrow.matches && !every ? 10 : rows.length, rest = rows.slice(count);
+    const idle = all && id === 'cpu' ? rows.filter(x => x.value < .05) : [], busy = rows.slice(0, rows.length - idle.length);
+    const count = !all ? 15 : narrow.matches && !every ? 10 : busy.length, rest = busy.slice(count);
     const span_ = sec.long >= 86400 ? date(sec.from) : sec.long < 60 ? new Date(sec.from * 1000).toLocaleTimeString('de-DE') : (sec.long >= 3600 ? date(sec.from) + ', ' : '') + clock(sec.from);
     // Where the programs were measured over a longer time than the point, the
     // list says so.
@@ -716,8 +722,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const step_ = (to, sign, text) => h('button', { class: 'rfull', 'data-k': `step:${id}:${sign}`, title: tr(text), 'aria-label': tr(text), disabled: to < v.start || to >= v.start + v.n * v.step, on: { click: () => { pointed = ''; hold({ id, t: to }) } } }, sign);
     into.replaceChildren(...[
       all ? h('div', { class: 'rtop' }, step_(sec.from - sec.long, '‹', 'Earlier'), head, step_(sec.from + sec.long, '›', 'Later'), h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
-      h('ul', {}, rows.slice(0, count).map(li), !all && rest.length > 0 && li({ plain: true, name: 'Rest', title: tr`${rest.length} more`, value: sum(rest, x => x.value) }, count), spare !== null && li({ plain: true, name: 'free', title: tr('Free'), value: spare, col: 'color-mix(in srgb, var(--traffic) 30%, transparent)' }, 99)),
-      all && !every && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
+      h('ul', {}, busy.slice(0, count).map(li), !all && rest.length > 0 && li({ plain: true, name: 'Rest', title: tr`${rest.length} more`, value: sum(rest, x => x.value) }, count), spare !== null && li({ plain: true, name: 'free', title: tr('Free'), value: spare, col: 'color-mix(in srgb, var(--traffic) 30%, transparent)' }, 99)),
+      all && !every && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${busy.length})`),
+      idle.length > 0 && h('details', { class: 'fold', open: idleOpen, on: { toggle: e => { idleOpen = e.target.open } } }, h('summary', {}, tr`${num(idle.length)} at 0.0 %`), h('ul', {}, idle.map((x, n) => li(x, busy.length + n)))),
       all && notes?.day && h('p', { class: 'dim' }, tr('Programs: the average and the highest value of the whole day (UTC).')),
       all && id in PROCS && mode !== 'total' && notes === undefined && h('p', { class: 'dim' }, tr('One moment.')),
     ].filter(Boolean));

@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** in the list of a point: what no program accounts for is called "Short-lived processes", rows at 0.0 % are folded again, and the time of the looks is weighed to the point. In the ranges of seconds swap, disks and waiting of the services of the host are no longer left out.
+
 ## 0.67.0 (2027-01-01)
 
 ### Before the update
