@@ -1,4 +1,6 @@
-//! Live logs of containers (V-384), read only and behind the second lock.
+//! Live logs of containers (V-384) and the programs inside them (V-745: names,
+//! processor and memory, never arguments), read only and behind the second
+//! lock.
 //! The second lock has no rights: it leaves an empty file with the name of a
 //! container in its runtime folder. The feed, as root, takes nothing but that
 //! name, asks Docker for the last lines and puts them where the second lock
@@ -43,6 +45,37 @@ fn wanted(paths: &Paths) -> PathBuf {
 #[must_use]
 pub fn dir(paths: &Paths) -> PathBuf {
     paths.run_dir().join("live/logs")
+}
+
+/// Where the programs lie, for the second lock.
+fn procs_dir(paths: &Paths) -> PathBuf {
+    paths.run_dir().join("live/procs")
+}
+
+/// Programs shown of one container.
+const PROGRAMS: usize = 15;
+/// Clock ticks a second of the numbers in `/proc/PID/stat` (`USER_HZ`).
+const TICKS: i64 = 100;
+
+/// Processor ticks used and memory in bytes of one process.
+fn used(paths: &Paths, pid: u32) -> Option<(String, i64, i64)> {
+    let dir = paths.proc_dir().join(pid.to_string());
+    let stat = fs::read_to_string(dir.join("stat")).ok()?;
+    // The name stands in brackets and may hold anything, brackets too.
+    let (head, tail) = stat.rsplit_once(')')?;
+    let name = plain(head.split_once('(')?.1);
+    let fields: Vec<&str> = tail.split_whitespace().collect();
+    // Counted from the state: user and system time are the 12th and 13th.
+    let ticks = fields.get(11)?.parse::<i64>().ok()? + fields.get(12)?.parse::<i64>().ok()?;
+    let memory = fs::read_to_string(dir.join("status"))
+        .ok()
+        .and_then(|t| {
+            t.lines()
+                .find_map(|l| l.strip_prefix("VmRSS:"))
+                .and_then(|v| v.split_whitespace().next()?.parse::<i64>().ok())
+        })
+        .unwrap_or(0);
+    Some((name, ticks, memory * 1024))
 }
 
 /// Without colours and other control characters, and not too long.
@@ -92,6 +125,8 @@ fn lines(stdout: &str, stderr: &str) -> String {
 pub struct Logs {
     asked: i64,
     said: BTreeMap<String, String>,
+    /// Ticks of each process at the last look, and when that was.
+    ticks: BTreeMap<u32, (i64, i64)>,
 }
 
 impl Logs {
@@ -112,6 +147,39 @@ impl Logs {
         found
     }
 
+    /// The programs of a container as JSON: `[name, percent of one core or
+    /// null at the first look, bytes of memory]`, the busiest first.
+    fn programs(&mut self, env: &Env<'_>, name: &str) -> String {
+        let command = Command::new(
+            "docker",
+            &["top", name, "-eo", "pid"],
+            Duration::from_secs(10),
+        );
+        let pids: Vec<u32> = match env.runner.run(&command) {
+            Ok(out) if out.success() => out
+                .stdout
+                .lines()
+                .filter_map(|l| l.trim().parse().ok())
+                .collect(),
+            _ => Vec::new(),
+        };
+        let mut found: Vec<(String, Option<i64>, i64)> = pids
+            .into_iter()
+            .filter_map(|pid| {
+                let (program, ticks, memory) = used(env.paths, pid)?;
+                let share = self
+                    .ticks
+                    .insert(pid, (env.now, ticks))
+                    .filter(|(at, before)| env.now > *at && ticks >= *before)
+                    .map(|(at, before)| (ticks - before) * 100 / TICKS / (env.now - at));
+                Some((program, share, memory))
+            })
+            .collect();
+        found.sort_by_key(|p| std::cmp::Reverse((p.1, p.2)));
+        found.truncate(PROGRAMS);
+        serde_json::json!(found).to_string()
+    }
+
     /// One look: removes what nobody wants and renews the rest.
     ///
     /// # Errors
@@ -119,18 +187,26 @@ impl Logs {
     pub fn round(&mut self, env: &Env<'_>) -> Result<()> {
         let wishes = Self::wishes(env.paths, env.now);
         let folder = dir(env.paths);
-        for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
-            if !wishes.iter().any(|w| entry.file_name() == w.as_str()) {
-                let _ = fs::remove_file(entry.path());
+        let programs = procs_dir(env.paths);
+        for at in [&folder, &programs] {
+            for entry in fs::read_dir(at).into_iter().flatten().flatten() {
+                if !wishes.iter().any(|w| entry.file_name() == w.as_str()) {
+                    let _ = fs::remove_file(entry.path());
+                }
             }
+        }
+        if wishes.is_empty() {
+            self.ticks.clear();
         }
         self.said.retain(|name, _| wishes.contains(name));
         if wishes.is_empty() || (0..EVERY).contains(&(env.now - self.asked)) {
             return Ok(());
         }
         self.asked = env.now;
-        fs::create_dir_all(&folder)?;
-        fs::set_permissions(&folder, fs::Permissions::from_mode(0o755))?;
+        for at in [&folder, &programs] {
+            fs::create_dir_all(at)?;
+            fs::set_permissions(at, fs::Permissions::from_mode(0o755))?;
+        }
         for name in wishes {
             let tail = LINES.to_string();
             let command = Command::new(
@@ -146,8 +222,10 @@ impl Logs {
             let file = folder.join(&name);
             if self.said.get(&name) != Some(&text) || !file.exists() {
                 publish(&folder, &name, &text)?;
-                self.said.insert(name, text);
+                self.said.insert(name.clone(), text);
             }
+            let found = self.programs(env, &name);
+            publish(&programs, &name, &found)?;
         }
         Ok(())
     }
@@ -201,6 +279,45 @@ mod tests {
         // The page was left.
         logs.round(&env(now + 60)).unwrap();
         assert!(!dir(&b.paths).join("app").exists());
+    }
+
+    #[test]
+    fn programs_are_named_with_their_share_and_never_their_arguments() {
+        // V-745.
+        let b = Bench::new();
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = super::super::Settings::default();
+        let env = |now: i64| Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        b.route("docker top app -eo pid", "PID\n7\n8\n");
+        let stat = |pid: u32, name: &str, ticks: i64| {
+            b.write(
+                &format!("proc/{pid}/stat"),
+                &format!("{pid} ({name}) S 1 1 1 0 -1 0 0 0 0 0 {ticks} 0 0 0\n"),
+            );
+            b.write(&format!("proc/{pid}/status"), "VmRSS:\t  10 kB\n");
+        };
+        stat(7, "idle (x)", 5);
+        stat(8, "node", 100);
+        let mut logs = Logs::default();
+        assert_eq!(
+            logs.programs(&env(1000), "app"),
+            r#"[["idle (x)",null,10240],["node",null,10240]]"#
+        );
+        stat(8, "node", 300);
+        assert_eq!(
+            logs.programs(&env(1004), "app"),
+            r#"[["node",50,10240],["idle (x)",0,10240]]"#
+        );
     }
 
     #[test]

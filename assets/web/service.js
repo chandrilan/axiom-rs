@@ -57,7 +57,7 @@ const draw = D => {
   ].filter(Boolean);
   const conts = n.containers.map(c => {
     const r = c.rights, may = r ? [r.privileged && tr('privileged: may do everything on the server'), r.host && tr('network of the server'), r.capabilities.length > 0 && tr`extra rights: ${r.capabilities.join(', ')}`, (c.mounts || []).includes('/var/run/docker.sock') && tr('controls Docker'), r.user ? tr`runs as ${r.user}` : tr('runs as the user of the image')].filter(Boolean) : [];
-    return h('li', {}, h('span', {}, h('b', {}, text(c.name)), h('small', {}, text([c.image, c.version].filter(Boolean).join(', '))), D.gate && h('small', {}, h('button', { 'data-log': c.name, 'data-k': 'log:' + c.name }, 'Logs')), may.length > 0 && h('small', {}, text(may.join(' · '))), c.mounts?.length > 0 && h('small', {}, text(tr('Mounts') + ': ' + c.mounts.join(', '))), c.networks?.length > 0 && h('small', {}, text(tr('Networks') + ': ' + c.networks.join(', ')))), h('span', { class: c.state === 'up' && !AX.ui.away(n) ? 'dim' : 'new' }, text(AX.ui.away(n) ? AX.ui.tr('stopped') : c.status)));
+    return h('li', {}, h('span', {}, h('b', {}, text(c.name)), h('small', {}, text([c.image, c.version].filter(Boolean).join(', '))), D.gate && h('small', {}, h('button', { 'data-log': c.name, 'data-k': 'log:' + c.name }, 'Programs and logs')), may.length > 0 && h('small', {}, text(may.join(' · '))), c.mounts?.length > 0 && h('small', {}, text(tr('Mounts') + ': ' + c.mounts.join(', '))), c.networks?.length > 0 && h('small', {}, text(tr('Networks') + ': ' + c.networks.join(', ')))), h('span', { class: c.state === 'up' && !AX.ui.away(n) ? 'dim' : 'new' }, text(AX.ui.away(n) ? AX.ui.tr('stopped') : c.status)));
   });
   put('svcpage', h('div', { class: 'head' }, h('div', {}, h('h2', {}, AX.ui.symbol(n), text(' ' + nice(id))), h('p', {}, h('a', { href: '#services' }, 'All services'), text(' · '), h('button', { 'data-go': id, 'data-k': 'sp:' + id }, 'Show on the map')), D.gate && h('p', { class: 'chips' }, [['start', 'Start'], ['restart', 'Restart'], ['stop', 'Stop']].filter(([what]) => what !== 'stop' || (id !== D.map.proxy && !behind.length)).map(([what, label]) => h('button', { 'data-act': what, 'data-key': id, 'data-k': what + ':' + id }, label))))),
     h('div', { class: 'grid2' }, curves(names)),
@@ -77,9 +77,11 @@ let tail = null;
 const shut = () => { tail?.close(); tail = null };
 const show = name => {
   shut(); const box = $('logtext'); $('logh').textContent = name; box.textContent = tr('One moment.');
+  put('logprocs');
   $('logdlg').showModal();
   tail = new EventSource('/gate/live/stream?logs=' + encodeURIComponent(name));
   tail.addEventListener('log', e => { const said = JSON.parse(e.data).t; const low = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box.dataset.of !== name; box.textContent = said || tr('No lines.'); box.dataset.of = name; if (low) box.scrollTop = box.scrollHeight });
+  tail.addEventListener('procs', e => { const cores = near?.cores || 1; put('logprocs', h('ul', { class: 'rows' }, JSON.parse(e.data).p.map(([program, share, bytes]) => h('li', {}, h('span', {}, h('b', {}, text(program))), h('span', {}, [share === null ? '' : fix(share / cores, share / cores < 10 ? 1 : 0) + ' %', ram(bytes)].filter(Boolean).join(' · ')))))) });
   tail.onerror = () => { if (tail?.readyState === 2) box.textContent = tr('No answer. The second lock has to be open.') };
   delete box.dataset.of;
 };

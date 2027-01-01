@@ -237,6 +237,10 @@ impl Live {
             .iter()
             .map(|n| (*n, Whole::new(self.place.join("live/logs").join(n))))
             .collect();
+        let mut programs: Vec<(&str, Whole)> = logs
+            .iter()
+            .map(|n| (*n, Whole::new(self.place.join("live/procs").join(n))))
+            .collect();
         let mut renewed = None::<Instant>;
         // After a break the browser names the last request it got.
         let mut last = ask.header("last-event-id").parse::<i64>().ok();
@@ -261,12 +265,9 @@ impl Live {
                     }
                     renewed = Some(Instant::now());
                 }
-                for (name, file) in &mut log {
-                    if let Some(text) = file.news() {
-                        let said = serde_json::json!({ "n": name, "t": text });
-                        event(out, "log", None, &said.to_string())?;
-                        spoke = Instant::now();
-                    }
+                for (kind, said) in of_containers(&mut log, &mut programs) {
+                    event(out, kind, None, &said)?;
+                    spoke = Instant::now();
                 }
             } else if job.is_empty() {
                 if let Some(text) = requests.news() {
@@ -304,6 +305,33 @@ impl Live {
         }
         Ok(())
     }
+}
+
+/// What is new of the containers one looks at: the event and its data.
+fn of_containers(
+    log: &mut [(&str, Whole)],
+    programs: &mut [(&str, Whole)],
+) -> Vec<(&'static str, String)> {
+    let mut news = Vec::new();
+    for (name, file) in log {
+        if let Some(text) = file.news() {
+            news.push((
+                "log",
+                serde_json::json!({ "n": name, "t": text }).to_string(),
+            ));
+        }
+    }
+    for (name, file) in programs {
+        if let Some(text) = file.news()
+            && let Ok(found) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            news.push((
+                "procs",
+                serde_json::json!({ "n": name, "p": found }).to_string(),
+            ));
+        }
+    }
+    news
 }
 
 #[cfg(test)]
