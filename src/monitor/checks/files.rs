@@ -291,6 +291,12 @@ pub(super) fn backups(ctx: &Ctx) -> Vec<CheckResult> {
 fn long_waits(ctx: &Ctx) -> Vec<CheckResult> {
     const TOO_LONG: i64 = 24 * 3600;
     let schedule = crate::tick::conf::Config::load(&ctx.paths);
+    let locks = crate::lock::Locks::open(ctx.paths.lock_dir()).ok();
+    let runs = |job: &str| {
+        locks
+            .as_ref()
+            .is_some_and(|locks| locks.is_held(&format!("job-{job}")))
+    };
     schedule
         .jobs
         .iter()
@@ -301,7 +307,8 @@ fn long_waits(ctx: &Ctx) -> Vec<CheckResult> {
         .map(|job| {
             let key = format!("wait:{}", job.name);
             let since = crate::defer::pending(&ctx.paths, &job.name).filter(|at| *at > 0);
-            if since.is_some_and(|at| ctx.now - at > TOO_LONG) {
+            // V-752: a job that is at work does not wait.
+            if since.is_some_and(|at| ctx.now - at > TOO_LONG) && !runs(&job.name) {
                 CheckResult::fail(
                     &key,
                     &format!(

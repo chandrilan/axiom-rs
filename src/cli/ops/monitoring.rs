@@ -50,6 +50,19 @@ pub(in crate::cli) fn monitor_run(
     let hostname = services.config.text("HOSTNAME").unwrap_or_default();
     monitor::badconfig::over(paths, clock.now, hostname, &notifier);
     let locks = Locks::open(paths.lock_dir())?;
+    // V-754: only where the night runs.
+    if services.config.roles().has(crate::roles::Role::Service)
+        && !locks.is_held("nightly")
+        && let Some(history) = super::open_history(&services.logger, &paths.history_db())
+    {
+        crate::nightly::measure::fill_gap(
+            services.runner.as_ref(),
+            &history,
+            &services.logger,
+            paths,
+            clock.now,
+        );
+    }
     // V-189: first, so that no failing check keeps the nightly message back.
     crate::nightly::report::Reporter {
         paths,

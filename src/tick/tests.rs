@@ -308,11 +308,8 @@ fn a_dry_run_starts_nothing_writes_nothing_and_judges_by_the_real_record() {
         rig.log()
             .contains("Dry run: would start nightly (slot 2026-12-10T03:00, 30s late).")
     );
-    assert!(
-        rig.bench
-            .read("run/axiom/tick-status")
-            .contains("mode=dry-run")
-    );
+    // V-749: the record of the tick stays that of the real one.
+    assert!(!rig.bench.dir.path().join("run/axiom/tick-status").exists());
 }
 
 #[test]

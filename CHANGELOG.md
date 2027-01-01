@@ -8,7 +8,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - Nothing to do.
 
 ### Changed
+- **Monthly report:** how full a disk is on the day of the report, with the change since the first night of the month and, if clearly higher in between, the highest value and its night. (V-750)
+- **Schedule:** a dry run of the tick leaves the recorded tick status alone. (V-749)
 - **Web:** "Details" and an enlarged chart scroll to the first chart, not up to the heading and the choice of the time range.
+
+### Fixed
+- **Monitor:** a job that is at work is not reported as waiting for more than a day. (V-752)
+- **Storage:** a night that ends early, fails or never runs no longer leaves a gap: after 30 hours without one the monitor takes the measurement of the disks and says so in the log. (V-754)
 
 ## 0.60.2 (2026-12-31)
 

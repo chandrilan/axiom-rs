@@ -80,6 +80,32 @@ pub fn record(runner: &dyn Runner, history: &History, logger: &Logger, paths: &P
     }
 }
 
+/// A night comes every 24 hours; so much later one has left no measurement.
+const GAP: i64 = 30 * 3600;
+
+/// V-754: a night that ended early, failed or never ran leaves no numbers of
+/// the disks. The monitor then takes them and says so. A machine that never
+/// measured has no gap.
+pub fn fill_gap(runner: &dyn Runner, history: &History, logger: &Logger, paths: &Paths, now: i64) {
+    let last = history
+        .events(&crate::history::Query {
+            kind: Some("mnt".to_owned()),
+            since: None,
+            until: None,
+        })
+        .ok()
+        .and_then(|events| events.last().map(|e| e.time));
+    if let Some(last) = last
+        && now - last > GAP
+    {
+        logger.warn(&format!(
+            "No measurement of the disks for {} hours: a night left none. Measured now.",
+            (now - last) / 3600
+        ));
+        record(runner, history, logger, paths, now);
+    }
+}
+
 /// Records one `repo` event per Borg repository: its size in bytes
 /// (`du -sb`, five minutes at most). A repository that is missing, is a
 /// symlink or cannot be measured is left out.
@@ -133,6 +159,39 @@ mod tests {
         assert_eq!(parse_df("a b 1x 2 3 4"), None);
         assert_eq!(parse_df("a b 1234567890123456 2 3 4"), None);
         assert_eq!(parse_df(""), None);
+    }
+
+    #[test]
+    fn a_night_without_a_measurement_is_made_up() {
+        // V-754.
+        let bench = Bench::new();
+        bench.route("df -P -B1 -- /", "h 1 400 600 40% /\n");
+        let count = || {
+            let query = Query {
+                kind: Some("mnt".to_owned()),
+                ..Query::default()
+            };
+            bench.history.events(&query).unwrap().len()
+        };
+        let look = |now| {
+            fill_gap(
+                bench.runner.as_ref(),
+                &bench.history,
+                &bench.logger,
+                &bench.paths,
+                now,
+            );
+        };
+        look(1_000_000);
+        assert_eq!(count(), 0, "never measured is no gap");
+        bench
+            .history
+            .try_record(1_000_000, "mnt", None, &[])
+            .unwrap();
+        look(1_000_000 + GAP);
+        assert_eq!(count(), 1);
+        look(1_000_000 + GAP + 1);
+        assert_eq!(count(), 2);
     }
 
     #[test]

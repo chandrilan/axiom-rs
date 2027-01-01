@@ -326,12 +326,15 @@ impl Tick<'_> {
         };
         let result = self.cycle(mode, elapsed_ms);
         if let Err(error) = &result {
-            let _ = self.write_status(&Status {
-                last_tick: Some(self.now),
-                state: "failed".to_owned(),
-                mode: mode.as_str().to_owned(),
-                ..Status::default()
-            });
+            let _ = self.record_status(
+                mode,
+                &Status {
+                    last_tick: Some(self.now),
+                    state: "failed".to_owned(),
+                    mode: mode.as_str().to_owned(),
+                    ..Status::default()
+                },
+            );
             self.logger
                 .error(&format!("The tick failed: {}.", error.message()));
         }
@@ -391,7 +394,7 @@ impl Tick<'_> {
         {
             cycle.word = "overrun";
         }
-        if previous.state != cycle.word && cycle.word != "config-invalid" {
+        if mode == Mode::Run && previous.state != cycle.word && cycle.word != "config-invalid" {
             let was = if previous.state.is_empty() {
                 "none"
             } else {
@@ -401,10 +404,15 @@ impl Tick<'_> {
                 .info(&format!("Tick state: {} (was {was}).", cycle.word));
         }
         cycle.word.clone_into(&mut status.state);
-        self.write_status(&status)
+        self.record_status(mode, &status)
     }
 
-    fn write_status(&self, status: &Status) -> Result<()> {
+    /// V-749: a dry run says what it would do, and the record stays that of
+    /// the real tick.
+    fn record_status(&self, mode: Mode, status: &Status) -> Result<()> {
+        if mode == Mode::DryRun {
+            return Ok(());
+        }
         fsutil::write_atomic(&Status::file(self.paths), status.render().as_bytes(), 0o600)
     }
 

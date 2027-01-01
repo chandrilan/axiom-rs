@@ -1,7 +1,7 @@
 //! Once a month a short message about the slow changes (V-544): how the disks
 //! filled, the backups, the second copy and one line about the incidents.
 
-use super::{History, Query, storage_measured, storage_outlook};
+use super::{Event, History, Query, storage_measured, storage_outlook};
 use crate::notify::{Level, Notify};
 use crate::paths::Paths;
 use crate::timefmt::format_epoch;
@@ -11,6 +11,8 @@ use std::fmt::Write as _;
 
 /// The month the last message was sent in, or AXIOM first looked.
 const FILE: &str = "monthly";
+/// From so many points above today the highest value of the month is named.
+const CLEARLY: f64 = 5.0;
 
 /// Sends the report of the past month on the first night of a new one. With
 /// nothing remembered yet the month only starts to count.
@@ -53,29 +55,50 @@ fn report(history: &History, now: i64, zone: &TimeZone, month: &str, open: &[Str
     };
     let mut text = String::new();
     let measured = of_month("mnt");
+    // V-750: how full a disk is now, not in the last night of the month.
+    let newest = history
+        .events(&Query {
+            kind: Some("mnt".to_owned()),
+            since: Some(now - 40 * 86_400),
+            until: None,
+        })
+        .unwrap_or_default();
     for (name, label) in [
         ("root", "System disk"),
         ("raid", "Data disk"),
         ("backup", "Backup disk"),
         ("pi", "Backup disk of the Pi"),
     ] {
-        let full: Vec<f64> = measured
-            .iter()
-            .filter(|e| e.data.get("p").and_then(Value::as_str) == Some(name))
-            .filter_map(|e| {
-                let used = e.data.get("u")?.as_f64()?;
-                let free = e.data.get("f")?.as_f64()?;
-                (used + free > 0.0).then_some(used / (used + free) * 100.0)
-            })
-            .collect();
-        let (Some(first), Some(last)) = (full.first(), full.last()) else {
+        let percent = |e: &Event| {
+            if e.data.get("p").and_then(Value::as_str) != Some(name) {
+                return None;
+            }
+            let used = e.data.get("u")?.as_f64()?;
+            let free = e.data.get("f")?.as_f64()?;
+            (used + free > 0.0).then_some((used / (used + free) * 100.0, e.time))
+        };
+        let full: Vec<(f64, i64)> = measured.iter().filter_map(percent).collect();
+        let (Some(first), Some((current, at))) =
+            (full.first(), newest.iter().rev().find_map(percent))
+        else {
             continue;
         };
+        let day = |t| format_epoch(t, zone, "%d.%m.");
         let _ = write!(
             text,
-            "{label}: {last:.0} % full ({:+.0} points)",
-            last - first
+            "{label}: {current:.0} % full on {} ({:+.0} points since {}",
+            day(at),
+            current - first.0,
+            day(first.1)
         );
+        if let Some((high, when)) = full
+            .iter()
+            .max_by(|a, b| a.0.total_cmp(&b.0))
+            .filter(|(high, _)| *high - current >= CLEARLY)
+        {
+            let _ = write!(text, ", highest {high:.0} % on {}", day(*when));
+        }
+        text.push(')');
         if let Some(days) = storage_outlook(history, now, name).and_then(|o| o.ways[0].days) {
             let _ = write!(text, ", full in about {days} days");
         }
@@ -141,6 +164,12 @@ mod tests {
         night(NOW);
         night(NOW + DAY);
         assert!(notify.sent().is_empty());
+        // V-750: what was freed since the last night of the month counts.
+        record(
+            NOW + 30 * DAY,
+            "mnt",
+            &[("p", json!("raid")), ("u", json!(20)), ("f", json!(80))],
+        );
         night(NOW + 30 * DAY);
         night(NOW + 31 * DAY);
         let sent = notify.sent();
@@ -148,7 +177,7 @@ mod tests {
         let text = format!("{sent:?}");
         for part in [
             "AXIOM in 2026-12",
-            "Data disk: 50 % full (+10 points)",
+            "Data disk: 20 % full on 09.01. (-20 points since 02.12., highest 50 % on 10.12.)",
             "Backups: 1 of 2 succeeded.",
             "Incidents: 1, nothing open.",
         ] {
