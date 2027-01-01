@@ -526,7 +526,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const inside = added_(others), used = added_(split);
     const left = server && server.map((x, i) => x === null || x === undefined || !some[i] ? null : Math.max(0, x - used[i] - inside[i]));
     // At the bottom what no service accounts for, the kernel's part.
-    if (left) stack(left, mode === 'host' ? 'var(--line)' : 'var(--gone)', tr(mode === 'host' ? 'Kernel and short-lived' : 'Host'), mode === 'host' ? 'kernel' : 'host', !fits(tr(mode === 'host' ? 'Kernel and short-lived' : 'Host'), mode));
+    if (left) stack(left, mode === 'host' ? 'color-mix(in srgb, var(--gone) 55%, var(--needs))' : 'var(--gone)', tr(mode === 'host' ? 'Kernel and short-lived' : 'Host'), mode === 'host' ? 'kernel' : 'host', !fits(tr(mode === 'host' ? 'Kernel and short-lived' : 'Host'), mode));
     // What hardly uses anything is drawn together, then the rest, the largest
     // on top.
     const total = sum(split, x => middle(x.line) || 0), small = split.filter(x => (middle(x.line) || 0) < total * .02 && !(q && fits(x.name, mode)));
