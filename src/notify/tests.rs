@@ -763,3 +763,21 @@ fn without_matrix_ntfy_steps_in_when_the_mail_fails() {
     assert_eq!(n.notify(Level::Info, "Night", "ok", None), Channel::Push);
     assert_eq!(n.notify_both("Announcement", "x"), Channel::Both);
 }
+
+/// V-780: every hop of a redirect is checked like the address of a request.
+#[test]
+fn an_encrypted_address_never_ends_at_a_plain_one() {
+    let hop = "http://127.0.0.1:1/secret-topic";
+    let call = |url: &str| {
+        let request = super::agent(std::time::Duration::from_secs(5)).get(hop);
+        super::stay_encrypted(request, url)
+            .call()
+            .map(|_| ())
+            .map_err(super::reason)
+            .unwrap_err()
+    };
+    for url in ["https://ntfy.example/x", "HTTPS://ntfy.example/x"] {
+        assert_eq!(call(url), "redirect to plain http:// refused");
+    }
+    assert_ne!(call("http://localhost:8008/x"), call("https://a.example"));
+}

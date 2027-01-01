@@ -40,6 +40,10 @@ jobs:
     outputs:
       made: ${{ steps.tag.outputs.made }}
     steps:
+      # V-781: only what is on `main` is built and signed.
+      - name: Only from main
+        if: github.ref != 'refs/heads/main'
+        run: echo "Releases are made from main, not from $GITHUB_REF" >&2; exit 1
       - id: tag
         env:
           GH_TOKEN: ${{ github.token }}

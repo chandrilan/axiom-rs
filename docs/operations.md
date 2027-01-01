@@ -266,7 +266,7 @@ Which jobs run by default depends on the role: a job of another role is `off` an
 
 A good pull does not report itself: its result is in the server's nightly report (line `Offsite:`). The report waits 10 minutes for it, up to 3 hours while a pull runs; after that the result comes as its own message "AXIOM offsite copy completed". Warnings of the Pi go to the alert room; failed pulls only once they fail for half an hour, then at most daily and with an all-clear. Server and Pi should run the same version: the Pi follows the server by itself, at its next pull after the server was updated, to exactly that version. If that fails it is tried every hour and alerts from the third try. After each new copy the Pi also tells how full its backup disk is; the server forecasts it like its own disks.
 
-On the server `axiom offsite check` checks the gate (read only); `axiom offsite serve` is the forced command of the pull user and not for use by hand. If the pull stays away, the server reports after `OFFSITE_PULL_OVERDUE_SECONDS`. If a disk has to be switched on by hand after a restart of the Pi, somebody must be there; a due restart is therefore not reported, only `axiom status` on the Pi shows it (`restart: due`).
+On the server `axiom offsite check` checks the gate (read only); `axiom offsite serve` is the forced command of the pull user and not for use by hand. If the pull stays away, the server reports after `OFFSITE_PULL_OVERDUE_SECONDS`. If a disk has to be switched on by hand after a restart of the Pi, somebody must be there; a due restart is therefore not reported, only `axiom status` on the Pi shows it (`restart: due`). Without a new kernel or firmware it names the command for a soft restart (systemd 254 or newer), which starts all programs anew while the kernel keeps running and USB disks keep their power. Try it the first time while somebody is there.
 
 ## USB disks of a Btrfs mirror
 
@@ -370,7 +370,7 @@ shred -u axiom-release.pem
 git add release-key.pub && git commit -m "feat(selfupdate): release key" && git push origin main
 ```
 
-The environment `release` holds the signing key. In a public repository also set required reviewers (*Settings → Environments → release → Required reviewers*): then nothing is signed without your approval. GitHub does not offer this for a private repository of a free account. The workflow `release` starts only by hand (`workflow_dispatch`). The first signed release is still installed by hand or with `--build`; from then on every machine checks by itself.
+The environment `release` holds the signing key. In a public repository also set required reviewers (*Settings → Environments → release → Required reviewers*): then nothing is signed without your approval. Under *Deployment branches and tags* on the same page allow only `main`: the workflow stops on other branches, but somebody with write access could take that line out on a branch of their own. GitHub does not offer this for a private repository of a free account. The workflow `release` starts only by hand (`workflow_dispatch`). The first signed release is still installed by hand or with `--build`; from then on every machine checks by itself.
 
 ## Looking through a backup state
 

@@ -7,7 +7,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Before the update
 - Nothing to do.
 
+### New
+- **Pi:** `axiom status` says whether a due restart needs a full one (new kernel or firmware). If not, it names the command for a soft restart, during which USB disks keep their power (V-778).
+
 ### Changed
+- **Security:** what goes to an `https://` address (Matrix, ntfy, heartbeat, GitHub) no longer follows a redirect to plain `http://` (V-780). An address set as `http://` works as before.
+- **Web:** on a phone or a narrow window, a tap on the map marks the service and the map stays in view; a second tap goes to the details. Before, every tap scrolled the map away (V-785).
 - **Web:** a map that became flat because the browser took its graphics away is drawn in space again at the next look at the page, at most twice per visit (V-782).
 - **Web:** in the light look, text in green, orange and red is darker and easier to read; points, lines and areas keep their colours (V-783).
 - **Web:** "Who talks to the outside" says the most connections at one moment over all countries, no longer the highest values of every country added up. For the hours before the update it knows only the highest of a single country (V-784).
@@ -27,7 +32,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Internal
 - The page check also loses the graphics of the map on a phone and looks at the flat one after it, drags it by a name, and checks the translation of every explanation.
-- The release tries again when GitHub fails while it is published; before, one HTTP 500 cost the whole run.
+- The release tries again when GitHub fails while it is published; before, one HTTP 500 cost the whole run. It stops if it was not started from `main` (V-781).
 
 ## 0.69.0 (2027-01-01)
 

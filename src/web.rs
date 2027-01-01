@@ -338,10 +338,10 @@ pub type Fetch<'a> = &'a dyn Fn(&str, &mut dyn FnMut(&str)) -> Result<()>;
 /// No connection, a status other than 200, or a text that is no UTF-8.
 pub fn fetch(url: &str, take: &mut dyn FnMut(&str)) -> Result<()> {
     use std::io::BufRead as _;
-    let mut answer = crate::notify::agent(Duration::from_mins(5))
-        .get(url)
+    let request = crate::notify::agent(Duration::from_mins(5)).get(url);
+    let mut answer = crate::notify::stay_encrypted(request, url)
         .call()
-        .map_err(|e| Error::failure(e.to_string()))?;
+        .map_err(|e| Error::failure(crate::notify::reason(e)))?;
     let status = answer.status().as_u16();
     if status != 200 {
         return Err(Error::failure(format!("HTTP {status}")));

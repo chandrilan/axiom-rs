@@ -162,6 +162,45 @@ pub fn pi_version(paths: &Paths, now: i64, out: &mut dyn Write) {
     }
 }
 
+/// What a due restart needs (V-778). The kernel and the USB disks stay on
+/// during a soft one. `/run` stays too, so the marker has to go by hand.
+fn restart(paths: &Paths) -> &'static str {
+    const WAIT: &str = "can wait until someone is on site";
+    let packages =
+        fs::read_to_string(paths.root().join("run/reboot-required.pkgs")).unwrap_or_default();
+    let mut packages = packages.lines().map(str::trim).filter(|l| !l.is_empty());
+    let Some(first) = packages.next() else {
+        return WAIT;
+    };
+    let below = |name: &str| {
+        [
+            "linux-",
+            "raspi-firmware",
+            "raspberrypi-",
+            "rpi-",
+            "firmware-",
+        ]
+        .iter()
+        .any(|start| name.starts_with(start))
+            || name.ends_with("-microcode")
+    };
+    if below(first) || packages.any(below) {
+        return "a full one for a new kernel or firmware; can wait until someone is on site";
+    }
+    // systemd 254 or newer.
+    if !["usr/lib", "lib"].iter().any(|lib| {
+        paths
+            .root()
+            .join(lib)
+            .join("systemd/system/soft-reboot.target")
+            .exists()
+    }) {
+        return WAIT;
+    }
+    "no new kernel; while no job runs, this starts all programs anew and leaves the disks on:\n  \
+     sudo rm -f /run/reboot-required /run/reboot-required.pkgs && sudo systemctl soft-reboot"
+}
+
 /// What the Pi tells about its own work: pull, scrub, disk, snapshots.
 pub fn pi(paths: &Paths, mount: &str, now: i64, out: &mut dyn Write) {
     for (kind, label) in [("pull", "last pull"), ("scrub", "last scrub")] {
@@ -179,7 +218,7 @@ pub fn pi(paths: &Paths, mount: &str, now: i64, out: &mut dyn Write) {
     }
     // V-263: only here, for whoever is on site; no message asks for it.
     if paths.root().join("run/reboot-required").exists() {
-        let _ = writeln!(out, "restart: due, can wait until someone is on site");
+        let _ = writeln!(out, "restart: due, {}", restart(paths));
     }
     let dump = paths.root().join("var/lib/offsite-disk-check/last-dump");
     match (

@@ -266,16 +266,14 @@ impl GithubFetch {
 
 impl Fetch for GithubFetch {
     fn get(&self, url: &str, accept: &str, max_bytes: u64) -> std::result::Result<Vec<u8>, String> {
-        let mut request = self
-            .agent
-            .get(url)
+        let mut request = crate::notify::stay_encrypted(self.agent.get(url), url)
             .header("Accept", accept)
             .header("User-Agent", "axiom-self-update")
             .header("X-GitHub-Api-Version", "2022-11-28");
         if let Some(token) = &self.token {
             request = request.header("Authorization", &format!("Bearer {token}"));
         }
-        let mut response = request.call().map_err(|e| e.to_string())?;
+        let mut response = request.call().map_err(crate::notify::reason)?;
         let status = response.status().as_u16();
         if status != 200 {
             return Err(format!("HTTP status {status}"));

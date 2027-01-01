@@ -60,6 +60,16 @@
     await wait(1000);
     if (name.style.transform === before) bad.push('a drag that begins on a name does not turn the map');
     if (name.getAttribute('aria-pressed') === 'true') bad.push('the end of a drag counts as a click');
+    // On a narrow page a tap leaves the map in view, the next one goes to the details (V-785).
+    const tap = async () => { finger('pointerdown', 100); finger('pointerup', 100); name.click(); await wait(600) };
+    // Without a screen a smooth scroll does not get on.
+    doc.documentElement.style.scrollBehavior = 'auto';
+    win.scrollTo(0, 0); await tap();
+    if (name.getAttribute('aria-pressed') !== 'true') bad.push('a tap does not mark the service');
+    if (win.scrollY) bad.push('a tap on the map scrolls away from it');
+    await tap();
+    if (!win.scrollY) bad.push('a second tap does not lead to the details');
+    win.scrollTo(0, 0);
     if (!wheel()) bad.push('the wheel does not zoom the map after a click');
     canvas.getContext('webgl2').getExtension('WEBGL_lose_context').loseContext();
     for (let i = 0; i < 50 && box.className !== 'flat'; i++) await wait(100);

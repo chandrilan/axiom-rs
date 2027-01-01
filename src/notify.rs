@@ -209,6 +209,29 @@ pub(crate) fn agent(total: Duration) -> ureq::Agent {
         .into()
 }
 
+/// A request to an `https://` address stays encrypted: a redirect to plain
+/// `http://` is refused (V-780). Who sets an `http://` address, such as that of
+/// a server on this machine, keeps it.
+pub(crate) fn stay_encrypted<B>(
+    request: ureq::RequestBuilder<B>,
+    url: &str,
+) -> ureq::RequestBuilder<B> {
+    let secure = url
+        .get(..8)
+        .is_some_and(|scheme| scheme.eq_ignore_ascii_case("https://"));
+    request.config().https_only(secure).build()
+}
+
+/// The words for a failed request. The address of a refused redirect is left
+/// out: it can hold what has to stay secret.
+#[allow(clippy::needless_pass_by_value)] // for `map_err`
+pub(crate) fn reason(error: ureq::Error) -> String {
+    match error {
+        ureq::Error::RequireHttpsOnly(_) => "redirect to plain http:// refused".to_owned(),
+        other => other.to_string(),
+    }
+}
+
 impl UreqHttp {
     /// A client with a 5 s connect and 20 s total timeout.
     #[must_use]
@@ -227,13 +250,12 @@ impl Default for UreqHttp {
 
 impl Http for UreqHttp {
     fn put_json(&self, url: &str, bearer: &str, body: &str) -> std::result::Result<u16, String> {
-        self.agent
-            .put(url)
+        stay_encrypted(self.agent.put(url), url)
             .header("Authorization", &format!("Bearer {bearer}"))
             .header("Content-Type", "application/json")
             .send(body)
             .map(|response| response.status().as_u16())
-            .map_err(|err| err.to_string())
+            .map_err(reason)
     }
 
     fn post_text(
@@ -243,9 +265,7 @@ impl Http for UreqHttp {
         priority: &str,
         body: &str,
     ) -> std::result::Result<u16, String> {
-        let mut request = self
-            .agent
-            .post(url)
+        let mut request = stay_encrypted(self.agent.post(url), url)
             .header("Priority", priority)
             .header("Content-Type", "text/plain; charset=utf-8");
         if !bearer.is_empty() {
@@ -254,15 +274,14 @@ impl Http for UreqHttp {
         request
             .send(body)
             .map(|response| response.status().as_u16())
-            .map_err(|err| err.to_string())
+            .map_err(reason)
     }
 
     fn get(&self, url: &str) -> std::result::Result<u16, String> {
-        self.agent
-            .get(url)
+        stay_encrypted(self.agent.get(url), url)
             .call()
             .map(|response| response.status().as_u16())
-            .map_err(|err| err.to_string())
+            .map_err(reason)
     }
 }
 

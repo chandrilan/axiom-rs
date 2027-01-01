@@ -323,6 +323,17 @@ fn a_due_restart_of_the_pi_shows_in_the_status_only_while_it_is_due() {
     assert!(!show().contains("restart:"));
     bench.write("run/reboot-required", "");
     assert!(show().contains("restart: due, can wait until someone is on site"));
+    // V-778: without a new kernel the disks can stay on, if systemd can do it.
+    bench.write("run/reboot-required.pkgs", "libc6\ndbus\n");
+    assert!(show().contains("restart: due, can wait until someone is on site"));
+    bench.write("usr/lib/systemd/system/soft-reboot.target", "");
+    assert!(show().contains("systemctl soft-reboot"));
+    bench.write("run/reboot-required.pkgs", "libc6\nlinux-base\n");
+    let out = show();
+    assert!(
+        out.contains("restart: due, a full one for a new kernel") && !out.contains("soft-reboot"),
+        "{out}"
+    );
 }
 
 #[test]
