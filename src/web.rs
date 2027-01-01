@@ -21,6 +21,7 @@ pub mod outside;
 pub mod own;
 pub mod pack;
 pub mod place;
+pub mod procs;
 pub mod raid;
 pub mod resources;
 pub mod rotated;
@@ -577,6 +578,7 @@ pub fn update(env: &Env<'_>) -> Result<()> {
         write_page(env, &store, &dir, &seen, &mut watch)?;
     }
     sample::record(env, &store, &found)?;
+    procs::record(env, &store)?;
     databases::record(env, &store, &found)?;
     databases::count(env, &store, &found)?;
     load::record(env, &store, &found)?;

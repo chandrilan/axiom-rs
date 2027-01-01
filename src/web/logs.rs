@@ -36,18 +36,6 @@ pub fn range(text: &str) -> Option<&'static str> {
     ["1h", "24h"].into_iter().find(|r| *r == text)
 }
 
-/// V-767: this wish means every process of the server, not a container (no
-/// container can be called so).
-pub const HOST: &str = "_host";
-/// So many programs of the server are shown at most.
-const HOST_MOST: usize = 500;
-
-/// A container, or the server itself.
-#[must_use]
-pub fn wish_ok(name: &str) -> bool {
-    name == HOST || name_ok(name)
-}
-
 /// A name of a container as Docker allows it: never a path or an option.
 #[must_use]
 pub fn name_ok(name: &str) -> bool {
@@ -99,41 +87,6 @@ fn used(paths: &Paths, pid: u32) -> Option<(String, i64, i64)> {
     Some((name, ticks, memory * 1024))
 }
 
-/// Id of each running container → its name.
-fn containers(env: &Env<'_>) -> BTreeMap<String, String> {
-    let command = Command::new(
-        "docker",
-        &["ps", "--no-trunc", "--format", "{{.ID}} {{.Names}}"],
-        Duration::from_secs(10),
-    );
-    match env.runner.run(&command) {
-        Ok(out) if out.success() => out
-            .stdout
-            .lines()
-            .filter_map(|l| l.split_once(' '))
-            .map(|(id, name)| (id.to_owned(), plain(name)))
-            .collect(),
-        _ => BTreeMap::new(),
-    }
-}
-
-/// Whom a process belongs to: its container, else its unit; nothing for the
-/// kernel.
-fn unit(cgroup: &str, containers: &BTreeMap<String, String>) -> String {
-    let last = cgroup.trim_end().rsplit('/').next().unwrap_or("");
-    let container = last
-        .strip_prefix("docker-")
-        .and_then(|l| l.strip_suffix(".scope"))
-        .and_then(|id| containers.get(id));
-    container.cloned().unwrap_or_else(|| {
-        plain(
-            last.strip_suffix(".service")
-                .or_else(|| last.strip_suffix(".scope"))
-                .unwrap_or(last),
-        )
-    })
-}
-
 /// Without colours and other control characters, and not too long.
 fn plain(line: &str) -> String {
     let mut out = String::new();
@@ -183,8 +136,6 @@ pub struct Logs {
     said: BTreeMap<String, String>,
     /// Ticks of each process at the last look, and when that was.
     ticks: BTreeMap<u32, (i64, i64)>,
-    /// The same for the look at the whole server.
-    host: BTreeMap<u32, (i64, i64)>,
 }
 
 impl Logs {
@@ -197,7 +148,7 @@ impl Logs {
                 // Of the entry itself, never of what a link points to.
                 let meta = e.metadata().ok()?;
                 let name = e.file_name().into_string().ok()?;
-                (meta.is_file() && now - meta.mtime() <= WANT && wish_ok(&name)).then_some(name)
+                (meta.is_file() && now - meta.mtime() <= WANT && name_ok(&name)).then_some(name)
             })
             .collect();
         found.sort();
@@ -238,57 +189,6 @@ impl Logs {
         serde_json::json!(found).to_string()
     }
 
-    /// V-767: every process as JSON: `[path, percent of one core or null,
-    /// bytes of memory, how many, unit or container]`. The path of the
-    /// program, never its arguments.
-    fn processes(&mut self, env: &Env<'_>) -> String {
-        let containers = containers(env);
-        let mut found: BTreeMap<(String, String), (Option<i64>, i64, u32)> = BTreeMap::new();
-        let mut seen = BTreeMap::new();
-        for entry in fs::read_dir(env.paths.proc_dir())
-            .into_iter()
-            .flatten()
-            .flatten()
-        {
-            let Some(pid) = entry
-                .file_name()
-                .to_str()
-                .and_then(|n| n.parse::<u32>().ok())
-            else {
-                continue;
-            };
-            let Some((name, ticks, memory)) = used(env.paths, pid) else {
-                continue;
-            };
-            let share = self
-                .host
-                .get(&pid)
-                .filter(|(at, before)| env.now > *at && ticks >= *before)
-                .map(|(at, before)| (ticks - before) * 100 / TICKS / (env.now - at));
-            seen.insert(pid, (env.now, ticks));
-            // A thread of the kernel has no file.
-            let path = fs::read_link(entry.path().join("exe")).map_or_else(
-                |_| format!("[{}]", name.split('/').next().unwrap_or(&name)),
-                |p| plain(p.to_string_lossy().trim_end_matches(" (deleted)")),
-            );
-            let cgroup = fs::read_to_string(entry.path().join("cgroup")).unwrap_or_default();
-            let of = found
-                .entry((path, unit(&cgroup, &containers)))
-                .or_insert((None, 0, 0));
-            of.0 = share.map(|s| s + of.0.unwrap_or(0)).or(of.0);
-            of.1 += memory;
-            of.2 += 1;
-        }
-        self.host = seen;
-        let mut found: Vec<_> = found
-            .into_iter()
-            .map(|((path, unit), (share, memory, count))| (path, share, memory, count, unit))
-            .collect();
-        found.sort_by_key(|p| std::cmp::Reverse((p.1, p.2)));
-        found.truncate(HOST_MOST);
-        serde_json::json!(found).to_string()
-    }
-
     /// One look: removes what nobody wants and renews the rest.
     ///
     /// # Errors
@@ -307,9 +207,6 @@ impl Logs {
         if wishes.is_empty() {
             self.ticks.clear();
         }
-        if !wishes.iter().any(|w| w == HOST) {
-            self.host.clear();
-        }
         self.said.retain(|name, _| wishes.contains(name));
         if wishes.is_empty() || (0..EVERY).contains(&(env.now - self.asked)) {
             return Ok(());
@@ -320,11 +217,6 @@ impl Logs {
             fs::set_permissions(at, fs::Permissions::from_mode(0o755))?;
         }
         for name in wishes {
-            if name == HOST {
-                let found = self.processes(env);
-                publish(&programs, &name, &found)?;
-                continue;
-            }
             // What the second lock wrote into the wish; only the known words.
             let asked = fs::read_to_string(wanted(env.paths).join(&name)).unwrap_or_default();
             let (most, bytes, flag, value) = match range(asked.trim()) {
@@ -366,19 +258,6 @@ fn publish(folder: &Path, name: &str, text: &str) -> Result<()> {
 mod tests {
     use super::*;
     use crate::testing::Bench;
-
-    #[test]
-    fn a_process_belongs_to_its_container_or_unit() {
-        // V-767.
-        let containers = BTreeMap::from([("ab12".to_owned(), "app".to_owned())]);
-        assert_eq!(
-            unit("0::/system.slice/docker-ab12.scope\n", &containers),
-            "app"
-        );
-        assert_eq!(unit("0::/system.slice/ssh.service\n", &containers), "ssh");
-        assert_eq!(unit("0::/\n", &containers), "");
-        assert!(wish_ok(HOST) && !name_ok(HOST));
-    }
 
     #[test]
     fn only_wanted_containers_are_asked_and_nothing_stays() {

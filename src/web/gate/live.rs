@@ -216,7 +216,7 @@ impl Live {
         }
         let logs = ask.value("logs");
         let logs: Vec<&str> = logs.split(',').filter(|n| !n.is_empty()).collect();
-        if logs.len() > crate::web::logs::MOST || !logs.iter().all(|n| crate::web::logs::wish_ok(n))
+        if logs.len() > crate::web::logs::MOST || !logs.iter().all(|n| crate::web::logs::name_ok(n))
         {
             return super::http::Answer::empty(400).write(out);
         }

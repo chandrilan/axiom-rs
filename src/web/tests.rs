@@ -975,6 +975,10 @@ fn the_page_for_the_browser() {
     for folder in [b.paths.state_dir().join("web"), assets] {
         for entry in fs::read_dir(folder).unwrap() {
             let entry = entry.unwrap();
+            // The files of the processes are fetched only for a moment.
+            if entry.file_type().unwrap().is_dir() {
+                continue;
+            }
             fs::copy(entry.path(), target.join(entry.file_name())).unwrap();
         }
     }

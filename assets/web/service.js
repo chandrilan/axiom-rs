@@ -79,7 +79,6 @@ let showing = '';
 const show = name => {
   showing = name;
   shut(); const box = $('logtext'); $('logh').textContent = name; box.textContent = tr('One moment.');
-  $('logrange').hidden = $('logtext').hidden = false;
   put('logprocs'); $('logcopy').textContent = tr('Copy');
   $('logdlg').showModal();
   tail = new EventSource('/gate/live/stream?logs=' + encodeURIComponent(name) + ($('logrange').value && '&since=' + $('logrange').value));
@@ -94,36 +93,6 @@ $('logcopy').addEventListener('click', async () => {
   const text = [$('logh').textContent, [...$('logprocs').querySelectorAll('li')].map(li => [...li.children].map(c => c.textContent).join('  ')).join('\n'), $('logtext').textContent].filter(Boolean).join('\n\n');
   try { await navigator.clipboard.writeText(text); $('logcopy').textContent = tr('Copied') } catch { $('logcopy').textContent = tr('Not copied') }
 });
-// V-767: every process of the server, by what the chart looked at shows.
-const processes = by => {
-  shut();
-  $('logh').textContent = tr('Processes on the server'); $('logrange').hidden = $('logtext').hidden = true; $('logtext').textContent = '';
-  put('logprocs'); $('logcopy').textContent = tr('Copy');
-  $('logdlg').showModal();
-  tail = new EventSource('/gate/live/stream?logs=_host');
-  // The load is the mean of the last 30 seconds, and the order holds for ten:
-  // a list that sorts itself anew with every look cannot be read. Those that
-  // do nothing stand folded below a line.
-  const seen = new Map(); let order = [], sorted = 0, open = false;
-  tail.addEventListener('procs', e => {
-    const cores = near?.cores || 1, mem = by === 'mem', at = Date.now();
-    const now = new Map(JSON.parse(e.data).p.map(p => [p[0] + ' ' + p[4], p]));
-    for (const [key, p] of now) if (p[1] !== null) seen.set(key, [...seen.get(key) || [], [at, p[1]]].filter(x => at - x[0] <= 30000));
-    const load = key => { const l = seen.get(key); return l?.length ? l.reduce((a, x) => a + x[1], 0) / l.length / cores : undefined };
-    const weight = key => mem ? now.get(key)[2] : load(key) ?? 0;
-    order = order.filter(key => now.has(key));
-    order.push(...[...now.keys()].filter(key => !order.includes(key)));
-    // The first two looks have no load yet.
-    if (at - sorted > 10000 || !seen.size) { order.sort((a, b) => weight(b) - weight(a) || now.get(b)[2] - now.get(a)[2]); if (seen.size) sorted = at }
-    const idle = key => !mem && load(key) !== undefined && load(key) < .05;
-    const row = key => { const [path, , bytes, count, unit] = now.get(key), share = load(key); return h('li', {}, h('span', {}, h('b', {}, text(path)), h('small', { class: 'dim' }, text([unitName(unit), count > 1 && `× ${count}`].filter(Boolean).join(' ')))), h('span', {}, mem ? ram(bytes) : share === undefined ? '…' : fix(share, share < 10 ? 1 : 0) + ' %')) };
-    const rows = keys => h('ul', { class: 'rows procs' }, keys.map(row)), still = order.filter(idle);
-    put('logprocs', [!mem && h('p', { class: 'dim' }, tr('Processor: mean of the last 30 seconds.')), rows(order.filter(key => !idle(key))),
-      still.length > 0 && h('details', { class: 'fold', open, on: { toggle: e => { open = e.target.open } } }, h('summary', {}, tr`${num(still.length)} at 0.0 %`), rows(still))].filter(Boolean));
-  });
-  tail.onerror = () => { if (tail?.readyState === 2) put('logprocs', h('p', {}, tr('No answer. The second lock has to be open.'))) };
-};
-document.addEventListener('click', e => { const b = e.target.closest?.('[data-procs]'); if (b) processes(b.dataset.procs) });
 $('logrange').addEventListener('change', () => { if (showing) { $('logdlg').close(); show(showing) } });
 $('logshut').addEventListener('click', () => $('logdlg').close());
 $('logdlg').addEventListener('close', shut);

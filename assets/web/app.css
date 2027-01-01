@@ -229,7 +229,7 @@ pre.behind{font-size:.75rem;white-space:pre-wrap;word-break:break-all;max-height
 @media(max-width:640px){.cards thead{display:none}.cards tr{display:flex;flex-wrap:wrap;gap:2px 16px;padding:8px 0;border-top:1px solid var(--rule)}.cards td{border:0;padding:0;text-align:left;white-space:normal}.cards td:first-child{flex:1 0 100%}.cards td+td::before{content:attr(data-l) ' ';color:var(--dim)}.cards td+td:empty{display:none}#services .cards td:first-child{flex:1 0 60%}#services .cards td:nth-child(2){flex:0 0 auto}#services .cards td:nth-child(2)::before,#services .cards td.nil{display:none}}
 #logprocs{flex:none;max-height:35%;overflow:auto}
 #grbars{display:flex;align-items:stretch;gap:2px;height:120px;margin-bottom:10px}#grbars button{flex:1;min-width:6px;position:relative;padding:0;border:0;background:none;cursor:pointer;border-radius:6px}#grbars button[aria-pressed=true]{background:color-mix(in srgb,var(--traffic) 14%,transparent)}#grbars i{position:absolute;left:1px;right:1px;bottom:50%;background:var(--traffic);border-radius:3px 3px 0 0}#grbars i.down{bottom:auto;top:50%;background:var(--gone);border-radius:0 0 3px 3px}
-.procs li>span:first-child{min-width:0;overflow-wrap:anywhere}.procs li>span:last-child{white-space:nowrap;font-variant-numeric:tabular-nums}.procs small{display:block}
+.atprocs{margin-top:10px;border-top:1px solid var(--rule);padding-top:8px}.atprocs ul.procs li{display:flex;gap:10px;justify-content:space-between}.procs li>span{min-width:0;overflow-wrap:anywhere}.procs em{white-space:nowrap;font-style:normal;font-variant-numeric:tabular-nums}.procs small{display:block}
 /* The tap of a phone browser drew a square over round buttons. */
 *{-webkit-tap-highlight-color:transparent}button:active,summary:active,.chips a:active,nav a:active{filter:brightness(.9)}
 /* On a phone: the name of the page as its title, the state below it (header B). */
@@ -238,4 +238,3 @@ pre.behind{font-size:.75rem;white-space:pre-wrap;word-break:break-all;max-height
 #resuse .usefold h2{font-size:18px}
 /* Folded it is a line, not an empty card. */
 #resuse.wrap:has(>.usefold:not([open])){padding-block:10px;border-color:transparent;background:none}#resuse .head{margin:0}
-#logtext[hidden]{display:none}#logdlg:has(#logtext[hidden]) #logprocs{max-height:none;flex:1;min-height:0;overflow:auto}

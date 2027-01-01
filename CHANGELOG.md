@@ -9,7 +9,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 - **Web:** everything of AXIOM among the services and processes is called "AXIOM: …" in the same way.
-- **Web:** the list of all processes shows the mean of the last 30 seconds, keeps its order for ten and folds those at 0.0 % below a line.
+- **Web:** instead of the live list of all processes: tap a moment in the processor or RAM chart and the processes of that time stand below it, with path and container or unit, the 30 busiest by processor and by memory, kept for 7 days from this update on (V-767).
 - **Web:** the power is one line under "System" with its versions; the block and its chart on "Resources" are gone. The folded "What uses the most" is a plain line.
 
 ## 0.63.0 (2027-01-01)

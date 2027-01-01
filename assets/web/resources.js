@@ -362,6 +362,42 @@ const events = v => {
 const work = v => v.step > 3600 ? [] : (AX.ui.data()?.nights || []).filter(x => x[4] - x[3] >= 60 && x[4] > v.start && x[3] < v.start + v.n * v.step).map(x => [x[3], x[4], x[1]]);
 const when = (v, i) => { const t = v.start + i * v.step; return v.step >= 86400 ? date(t) : v.step >= 3600 ? date(t) + ', ' + clock(t) : v.step < 60 ? new Date(t * 1000).toLocaleTimeString('de-DE') : clock(t) };
 const known = list => list.filter(x => x !== null && x !== undefined);
+// V-767: the processes of a moment, from the file of its hour; of a longer
+// step the mean of its minutes.
+const hours = new Map(); let idleOpen = false;
+const hourOf = t => {
+  const had = hours.get(t), fresh = t + 3600 > Date.now() / 1000;
+  if (had && (!fresh || Date.now() - had.at < 60000)) return had.list;
+  const list = fetch(`procs/${t}.json`, { cache: 'no-store', redirect: 'error' }).then(r => r.ok ? r.json() : []).catch(() => []);
+  hours.set(t, { at: Date.now(), list });
+  return list;
+};
+const procsAt = (id, from, step, cores) => {
+  const box = h('div', { class: 'atprocs' }), span_ = Math.max(step, 60), to = from + span_, mem = id === 'mem';
+  const first = from - from % 3600, files = [];
+  for (let t = first; t < to && files.length <= 25; t += 3600) files.push(t);
+  const say = x => box.replaceChildren(h('b', {}, tr('Processes')), h('p', { class: 'dim' }, x));
+  if (from < Date.now() / 1000 - 7 * 86400) { say(tr('Processes are kept for 7 days.')); return box }
+  if (files.length > 25) { say(tr('Choose a shorter range to see the processes.')); return box }
+  Promise.all(files.map(hourOf)).then(all => {
+    // A step shorter than a minute takes the minute it lies in.
+    let minutes = all.flat().filter(m => m[0] >= from && m[0] < to);
+    if (!minutes.length && step < 60) minutes = all.flat().filter(m => Math.abs(m[0] - from) <= 60).slice(-1);
+    if (!minutes.length) return say(tr('No processes were noted for this moment.'));
+    const found = new Map();
+    for (const [, list] of minutes) for (const [path, share, bytes, count, unit] of list) {
+      const key = path + ' ' + unit, f = found.get(key) || { path, unit, share: 0, bytes: 0, count: 0 };
+      f.share += share / minutes.length / cores; f.bytes += bytes / minutes.length; f.count = Math.max(f.count, count); found.set(key, f);
+    }
+    const list = [...found.values()].sort((a, b) => mem ? b.bytes - a.bytes : b.share - a.share).slice(0, 30);
+    const row = f => h('li', {}, h('span', {}, h('b', {}, document.createTextNode(f.path)), h('small', { class: 'dim' }, document.createTextNode([unitName(f.unit), f.count > 1 && `× ${f.count}`].filter(Boolean).join(' ')))), h('em', {}, mem ? ram(f.bytes) : fix(f.share, f.share < 10 ? 1 : 0) + ' %'));
+    const rows = l => h('ul', { class: 'procs' }, l.map(row)), idle = mem ? [] : list.filter(f => f.share < .05);
+    box.replaceChildren(h('b', {}, minutes.length > 1 ? tr`Processes, mean from ${clock(minutes[0][0])} to ${clock(minutes.at(-1)[0])}` : tr`Processes at ${clock(minutes[0][0])}`),
+      rows(list.filter(f => !idle.includes(f))),
+      ...idle.length ? [h('details', { class: 'fold', open: idleOpen, on: { toggle: e => { idleOpen = e.target.open } } }, h('summary', {}, tr`${num(idle.length)} at 0.0 %`), rows(idle))] : []);
+  });
+  return box;
+};
 const middle = list => { const k = known(list); return k.length ? sum(k, x => x) / k.length : null };
 
 // What has no value while it does not run: containers, programs, services.
@@ -491,9 +527,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Enlarge'), 'aria-label': tr('Enlarge') }, '⛶');
-  // V-767: every process with its path, behind the second lock.
-  const procs = (id === 'cpu' || id === 'mem') && AX.ui.data().gate && h('button', { class: 'rmore', 'data-procs': id, 'data-k': 'procs:' + id }, tr('All processes') + ' ›');
-  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot, procs);
+  const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
   const draw = () => {
     const w = svg.clientWidth || 320, H = Math.max(170, svg.clientHeight), X = i => 4 + i / Math.max(1, v.n - 1) * (w - 8), Y = x => H - 18 - Math.min(1, x / highest) * (H - 34);
     const known_ = x => x !== null && x !== undefined;
@@ -595,6 +629,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       services.length > 0 && h('b', {}, tr('Services on the host')),
       services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', unitName(name), x))),
       // V-767: every process with its path, behind the second lock.
+      all && (id === 'cpu' || id === 'mem') && procsAt(id, v.start + i * v.step, v.step, near?.cores || 1),
     ].filter(Boolean));
   };
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.
