@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** the power is one line under "System" with its versions; the block and its chart on "Resources" are gone. The folded "What uses the most" is a plain line.
+
 ## 0.63.0 (2027-01-01)
 
 ### Before the update

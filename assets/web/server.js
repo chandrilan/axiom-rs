@@ -48,18 +48,15 @@ const units = D => {
   put('svcoff', off.map(row));
 };
 
+// One line: what the counter of the processor says, no more (the disks, fans
+// and the power supply are not in it).
 const power = D => {
-  const M = D.measured, now = Object.fromEntries(M.now), key = now['power.board'] === undefined ? 'power.cpu' : 'power.board', p = M.series.filter(x => x[0] === key).map(x => [M.start + x[1] * M.bin, x[2]]).sort((a, b) => a[0] - b[0]);
+  const M = D.measured, now = Object.fromEntries(M.now), key = now['power.board'] === undefined ? 'power.cpu' : 'power.board', p = M.series.filter(x => x[0] === key).map(x => x[2]);
   $('power').hidden = now[key] === undefined && !p.length; if ($('power').hidden) return;
-  const mean = p.length ? sum(p, x => x[1]) / p.length : now[key];
-  $('poh').textContent = watt(now[key] ?? mean);
-  put('pofacts', [[watt(mean), 'on average in 24 hours'], [fix(mean * .024, 2) + ' kWh', 'a day'], [num(mean * 8.766) + ' kWh', 'a year at this rate'], now['power.ram'] !== undefined && [watt(now['power.ram']), 'the RAM']].filter(Boolean).map(f => h('div', {}, h('b', {}, f[0]), h('span', {}, f[1]))));
-  AX.ui.area('poc', p, 'var(--backup)', watt);
-  // Folded, the chart has no width: it is drawn when it is opened.
-  $('powfold').ontoggle = () => AX.ui.area('poc', p, 'var(--backup)', watt);
+  const mean = p.length ? sum(p, x => x) / p.length : now[key];
+  put('power', h('li', {}, h('span', {}, h('b', {}, tr(key === 'power.cpu' ? 'Power of the processor' : 'Power of the board')), h('small', {}, tr`${watt(mean)} on average in 24 hours, ${num(mean * 8.766)} kWh a year`)), h('span', {}, watt(now[key] ?? mean))));
 };
 
 AX.on('services', falls);
-AX.on('system', D => { start(D); starts(D); packages(D); units(D) });
-AX.on('resources', power);
+AX.on('system', D => { start(D); starts(D); packages(D); units(D); power(D) });
 }
