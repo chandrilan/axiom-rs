@@ -176,12 +176,13 @@ impl Live {
         self.place.join("live/state").exists()
     }
 
-    /// The answer to a search as JSON.
+    /// The values of seconds as JSON.
     pub fn seconds(&self) -> String {
         std::fs::read_to_string(self.place.join("live/seconds"))
             .unwrap_or_else(|_| "null".to_owned())
     }
 
+    /// The answer to a search as JSON.
     pub fn search(&self, ask: &Ask) -> String {
         let _one = self.looking.lock();
         search::look(&self.place.join("search"), &Question::parse(&ask.query)).to_string()

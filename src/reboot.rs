@@ -228,7 +228,6 @@ pub struct Reboot<'a> {
     repository: Option<Lock>,
     /// The nightly summary, if the run is a step of the nightly run.
     summary: Option<String>,
-    /// The host name for the layout of the announcement inside a nightly run.
     /// Restart or power off.
     power: Power,
 }

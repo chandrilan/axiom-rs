@@ -813,14 +813,18 @@ impl Pi<'_> {
     fn recovered(&self, name: Option<&str>) {
         let failures = self.failures();
         if failures.alerted_at > 0 {
+            // 0: an all-clear that could not be delivered before.
+            let count = match failures.count {
+                0 => String::new(),
+                count => format!("{count} pulls in a row, "),
+            };
             let message = format!(
-                "{} Offsite backup works again\n{}\nFailed before: {} pulls in a row, since {}",
+                "{} Offsite backup works again\n{}\nFailed before: {count}since {}",
                 super::message::ALL_CLEAR,
                 name.map_or_else(
                     || "The server answers; there is nothing new to fetch".to_owned(),
                     |name| format!("New copy: {}", snapshot_time(name))
                 ),
-                failures.count,
                 crate::timefmt::format_epoch(failures.since, &self.zone, "%Y-%m-%d %H:%M")
             );
             if !(self.send)(&message) {

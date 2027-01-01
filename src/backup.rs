@@ -601,8 +601,6 @@ impl<'a> Backup<'a> {
         (status, None)
     }
 
-    /// The end of a night in which `borg create` failed critically:
-    /// everything is restored, nothing is pruned.
     /// V-741: without a confirmed archive no further image is pulled and no
     /// day of snapshots expires.
     fn note_unconfirmed(&self, unconfirmed: bool) {
@@ -622,6 +620,8 @@ impl<'a> Backup<'a> {
         }
     }
 
+    /// The end of a night in which `borg create` failed critically:
+    /// everything is restored, nothing is pruned.
     fn critical_failure(&mut self, status: i32) -> RunFailure {
         self.phase("restoring-services");
         if !self.restore_services(false) {

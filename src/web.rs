@@ -392,7 +392,11 @@ fn renew_gate(env: &Env<'_>, store: &store::Store) -> Result<()> {
         ],
         Duration::from_secs(30),
     );
-    let _ = env.runner.run(&command);
+    if !env.runner.run(&command).is_ok_and(|out| out.success()) {
+        env.logger.warn(
+            "The services of the cockpit were not started anew; run 'axiom setup --enable-timers'.",
+        );
+    }
     store.put("gate", version)
 }
 

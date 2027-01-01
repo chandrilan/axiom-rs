@@ -66,7 +66,8 @@ const PROGRAMS: usize = 15;
 /// Clock ticks a second of the numbers in `/proc/PID/stat` (`USER_HZ`).
 const TICKS: i64 = 100;
 
-/// Processor ticks used and memory in bytes of one process.
+/// Processor ticks used and the memory of its own in bytes of one process, as
+/// in "Resources".
 fn used(paths: &Paths, pid: u32) -> Option<(String, i64, i64)> {
     let dir = paths.proc_dir().join(pid.to_string());
     let stat = fs::read_to_string(dir.join("stat")).ok()?;
@@ -80,7 +81,7 @@ fn used(paths: &Paths, pid: u32) -> Option<(String, i64, i64)> {
         .ok()
         .and_then(|t| {
             t.lines()
-                .find_map(|l| l.strip_prefix("VmRSS:"))
+                .find_map(|l| l.strip_prefix("RssAnon:"))
                 .and_then(|v| v.split_whitespace().next()?.parse::<i64>().ok())
         })
         .unwrap_or(0);
@@ -329,7 +330,7 @@ mod tests {
                 &format!("proc/{pid}/stat"),
                 &format!("{pid} ({name}) S 1 1 1 0 -1 0 0 0 0 0 {ticks} 0 0 0\n"),
             );
-            b.write(&format!("proc/{pid}/status"), "VmRSS:\t  10 kB\n");
+            b.write(&format!("proc/{pid}/status"), "RssAnon:\t  10 kB\n");
         };
         stat(7, "idle (x)", 5);
         stat(8, "node", 100);

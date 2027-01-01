@@ -625,6 +625,7 @@ fn roles_named(text: &str) -> Roles {
 
 /// `axiom setup`: private directories, then `config sync`. Without a role
 /// (`ROLES` or `role`) nothing is installed that runs jobs (V-100).
+/// `true`: unit files changed, and systemd has to read them anew.
 ///
 /// # Errors
 /// See [`config_sync`]; also a failure to create a directory, and a
@@ -635,7 +636,7 @@ pub fn setup(
     locks: &Locks,
     owner: OwnerCheck,
     role: Option<Roles>,
-) -> Result<()> {
+) -> Result<bool> {
     for dir in [
         paths.state_dir(),
         paths.log_dir(),
@@ -653,14 +654,14 @@ pub fn setup(
         ));
     }
     write_default_kept(paths, logger)?;
-    crate::units::write(paths, logger, roles, crate::web::enabled(paths))?;
+    let changed = crate::units::write(paths, logger, roles, crate::web::enabled(paths))?;
     // Asked for only what is missing, which is named above (V-670).
     logger.info(if complete {
         "Setup finished."
     } else {
         "Setup finished. Fill in what is named above, then run 'axiom check'."
     });
-    Ok(())
+    Ok(changed)
 }
 
 /// The paths a way back keeps besides data and state: what has a life of its

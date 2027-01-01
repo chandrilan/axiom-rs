@@ -222,6 +222,17 @@ fn a_target_belongs_to_a_data_disk_unless_the_system_mounts_closer() {
     assert_eq!(of("/mnt/database"), None);
 }
 
+#[test]
+fn a_data_disk_is_filled_with_its_subvolume_and_compression() {
+    let of = restore::filling_options;
+    assert_eq!(
+        of("defaults,nofail,subvol=@data,compress=zstd:1,noatime"),
+        "subvol=@data,compress=zstd:1"
+    );
+    assert_eq!(of("compress-force=zstd"), "compress-force=zstd");
+    assert_eq!(of("defaults,nofail"), "");
+}
+
 fn machine(bench: &Bench, root: &str) {
     for args in [
         "-J -o FSTYPE,UUID,FSROOT,SOURCE -M /",

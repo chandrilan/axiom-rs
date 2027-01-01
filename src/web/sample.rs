@@ -599,10 +599,10 @@ pub(super) fn unit_name(unit: &str) -> String {
     }
     // A job of the schedule runs under its name, the time and the process:
     // every run would be a new service otherwise.
-    let name = match name.strip_prefix("axiom-job-") {
-        Some(_) => name.trim_end_matches(|c: char| c.is_ascii_digit() || c == '-'),
-        None => name.trim_end_matches(|c: char| c.is_ascii_digit()),
-    };
+    let run = ["axiom-job-", "axiom-cockpit-"]
+        .iter()
+        .any(|begin| name.starts_with(begin));
+    let name = name.trim_end_matches(|c: char| c.is_ascii_digit() || (run && c == '-'));
     name.trim_end_matches(['-', '@'])
         .chars()
         .filter(|c| !matches!(c, ',' | ';' | '='))
@@ -939,7 +939,7 @@ mod tests {
         put("system.slice/containerd.service", 10);
         put("system.slice/docker-ab.scope", 99);
         put("system.slice/system-getty.slice/getty@tty1.service", 2);
-        put("system.slice/axiom-cockpit-job-1798000000.service", 3);
+        put("system.slice/axiom-cockpit-job-1798000000-12.service", 3);
         put("user.slice", 7);
         let mut counters = BTreeMap::new();
         let memory = units(bench.paths.root(), &mut counters);

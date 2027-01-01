@@ -4,6 +4,26 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** "Programs and logs" counts the RAM of a program as "Resources" does: only its own memory.
+
+### Fixed
+- **Setup:** after an update systemd reads changed units anew and the services of the cockpit start with them. Before, new limits and settings, such as those of 0.68.1 for the memory of the live data, counted only after a restart of the server.
+- **Web:** paged back while the second lock is closed, "Resources" asked for the same values hundreds of times a second and never said why nothing came.
+- **Web:** in ranges over about five months, where a point is several days, its list of programs is that of all these days, not of the first one.
+- **Web:** a list of programs that could not be loaded once is asked for again.
+- **Web:** two actions of the same kind at once, such as two restarts, are both done; before, the second failed unseen.
+- **Web:** a broken link to "Resources" or "Services" opens the view instead of stopping it.
+- **Restore:** `axiom restore system` fills the new disk compressed, as the system was. Before, a system mounted with `compress=zstd` came back uncompressed and could fill a disk of the same size before it was done.
+- **Monitor:** the message about an endpoint of `healthcheck.urls` says what was expected ("below 400"), not "expected: ".
+- **Pi:** an all-clear that could only be delivered later no longer says "0 pulls in a row".
+
+### Internal
+- The page check also checks the translation of the explanations of "Host".
+
 ## 0.68.1 (2027-01-01)
 
 ### Before the update

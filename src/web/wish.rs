@@ -178,7 +178,7 @@ pub fn pending(paths: &Paths) -> bool {
     waiting(paths).is_some_and(|(_, names)| !names.is_empty())
 }
 
-fn perform(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
+fn perform(env: &Env<'_>, wish: &Wish, number: &str) -> Result<String, String> {
     let said = |e: &crate::error::Error| e.message().to_owned();
     match wish.what.as_str() {
         "pause" => crate::monitor::hold(
@@ -224,7 +224,7 @@ fn perform(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
         "unban" => unban(env, &wish.key),
         "unblock" => unblock(env, &wish.key),
         "ncreset" => ncreset(env, &wish.key),
-        _ => start(env, wish),
+        _ => start(env, wish, number),
     }
 }
 
@@ -296,7 +296,7 @@ const REBOOT: &str = "axiom-cockpit-reboot";
 
 /// Starts the command of an action in a unit of its own: it takes minutes and
 /// the page is made every minute. Its own locks and messages apply.
-fn start(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
+fn start(env: &Env<'_>, wish: &Wish, number: &str) -> Result<String, String> {
     let key = wish.key.as_str();
     let run = |program: &str, args: &[&str]| -> Result<(), String> {
         let command = Command::new(program, args, std::time::Duration::from_secs(30));
@@ -337,7 +337,7 @@ fn start(env: &Env<'_>, wish: &Wish) -> Result<String, String> {
         )
     } else {
         args.push("--no-block".to_owned());
-        let unit = format!("axiom-cockpit-{}-{}", wish.what, env.now);
+        let unit = format!("axiom-cockpit-{}-{}-{number}", wish.what, env.now);
         (
             format!(
                 "Started 'axiom {}' (journalctl -u {unit}).",
@@ -379,7 +379,7 @@ pub fn apply(env: &Env<'_>) {
             }
             continue;
         }
-        match perform(env, &wish) {
+        match perform(env, &wish, &name.to_string_lossy()) {
             Ok(text) => {
                 if let Some(history) = env.history {
                     history.record(
@@ -449,10 +449,10 @@ mod tests {
         };
         for command in [
             format!(
-                "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW} {AXIOM} stop blog"
+                "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW}-1 {AXIOM} stop blog"
             ),
             format!(
-                "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW} {AXIOM} schedule run nightly"
+                "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW}-2 {AXIOM} schedule run nightly"
             ),
             format!(
                 "systemd-run --quiet --on-calendar=2027-01-16 04:00:00 --collect --unit={REBOOT} {AXIOM} reboot run --test"
@@ -472,10 +472,10 @@ mod tests {
             ran,
             [
                 format!(
-                    "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW} {AXIOM} stop blog"
+                    "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW}-1 {AXIOM} stop blog"
                 ),
                 format!(
-                    "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW} {AXIOM} schedule run nightly"
+                    "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW}-2 {AXIOM} schedule run nightly"
                 ),
                 format!(
                     "systemd-run --quiet --on-calendar=2027-01-16 04:00:00 --collect --unit={REBOOT} {AXIOM} reboot run --test"

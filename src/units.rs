@@ -392,6 +392,30 @@ pub fn second_updater(runner: &dyn Runner, paths: &Paths) -> Option<String> {
     })
 }
 
+/// Starts the services of the cockpit that run anew. Sessions stay.
+const RENEW: [&str; 4] = [
+    "try-restart",
+    "axiom-feed.service",
+    "axiom-gate.service",
+    "axiom-count.service",
+];
+
+/// Makes systemd read unit files that `setup` changed after an update:
+/// without it the old limits and settings count until the next boot.
+pub fn take_up(runner: &dyn Runner, logger: &Logger, web: bool) {
+    let steps = [&["daemon-reload"][..], &RENEW];
+    for args in &steps[..if web { 2 } else { 1 }] {
+        let command = Command::new("systemctl", args, Duration::from_mins(1));
+        if !runner.run(&command).is_ok_and(|out| out.success()) {
+            logger.warn(&format!(
+                "\"systemctl {}\" failed: the changed units count only after it or a restart.",
+                args.join(" ")
+            ));
+            return;
+        }
+    }
+}
+
 /// A unit that a newer version added to a cockpit that is already switched
 /// on, which `setup` after an update has to start itself (V-536): without
 /// `--enable-timers` nothing else would.
@@ -473,12 +497,7 @@ pub fn enable(
         .collect();
     if web {
         // They run already, perhaps with the units of before. Sessions stay.
-        step(&[
-            "try-restart",
-            "axiom-feed.service",
-            "axiom-gate.service",
-            "axiom-count.service",
-        ])?;
+        step(&RENEW)?;
     }
     if !failed.is_empty() {
         return Err(crate::error::Error::failure(format!(
@@ -610,6 +629,21 @@ mod tests {
         let asked = b.runner.calls().len();
         enable_added(b.runner.as_ref(), &b.logger, false);
         assert_eq!(b.runner.calls().len(), asked);
+    }
+
+    #[test]
+    fn changed_units_are_read_anew_before_their_services_start_anew() {
+        let b = Bench::new();
+        let restart =
+            "systemctl try-restart axiom-feed.service axiom-gate.service axiom-count.service";
+        b.route("systemctl daemon-reload", "");
+        b.route(restart, "");
+        let calls = || -> Vec<String> { b.runner.calls().iter().map(Command::display).collect() };
+        take_up(b.runner.as_ref(), &b.logger, true);
+        assert_eq!(calls(), ["systemctl daemon-reload", restart]);
+        // Without the cockpit there is nothing to start anew.
+        take_up(b.runner.as_ref(), &b.logger, false);
+        assert_eq!(calls().len(), 3);
     }
 
     #[test]

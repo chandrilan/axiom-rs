@@ -6,7 +6,7 @@ const { h, put, $, num, fix, size, ram, date, stamp, long, tr, sum, nice, spark 
 const text = x => document.createTextNode(x);
 let near = null, loading = false;
 
-const chosen = () => { const [page, id] = location.hash.slice(1).split('/'); return page === 'services' && id ? decodeURIComponent(id) : '' };
+const chosen = () => { const [page, id] = location.hash.slice(1).split('/'); return page === 'services' && id ? AX.ui.decoded(id) : '' };
 // Everything that needs this one, also over others.
 const dependents = (D, id) => {
   const found = new Set(), look = [id];

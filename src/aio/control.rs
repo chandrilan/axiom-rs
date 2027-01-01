@@ -42,8 +42,6 @@ const SHORT: Duration = Duration::from_secs(15);
 pub const BACKUP_LIMIT: Duration = Duration::from_hours(6);
 const CONTROL_LIMIT: Duration = Duration::from_mins(15);
 pub(crate) const ATTEMPTS: u32 = 3;
-/// How often a stopped AIO is looked at (10 s apart) before AXIOM starts it
-/// after a backup-only script call.
 /// How long AIO may need to start the backup it resumes after the
 /// mastercontainer update: a lock file that is "not running" before it was
 /// ever seen running does not yet mean "finished" (V-068).

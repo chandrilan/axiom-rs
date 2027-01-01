@@ -237,6 +237,23 @@ fn http_and_tls_problems() {
 }
 
 #[test]
+fn an_endpoint_without_codes_says_what_was_expected() {
+    let b = server();
+    let file = crate::lists::config_file(&b.paths);
+    let old = std::fs::read_to_string(&file).unwrap_or_default();
+    let more = "\n[healthcheck]\nurls = [\"https://vault.example/alive\"]\n";
+    b.write("etc/axiom/config.toml", &(old + more));
+    b.runner.route(
+        "curl --silent --max-time 10 --connect-timeout 5 --retry 1 --retry-delay 3 --user-agent axiom-monitor --write-out \n%{http_code} https://vault.example/alive",
+        crate::exec::Output::exited(0, "x\n500", ""),
+    );
+    assert_eq!(
+        detail(&run_checks(&b, false), "http:vault.example"),
+        "vault.example: HTTP 500 (expected: below 400)"
+    );
+}
+
+#[test]
 fn unreadable_certificate_uses_the_default_threshold() {
     let b = server();
     b.runner.route(

@@ -94,8 +94,6 @@ impl Status<'_> {
         );
     }
 
-    /// Writes the whole report.
-    #[allow(clippy::too_many_lines)]
     /// The open findings of the nightly health checks, if there are any
     /// (V-091: `status` is the one place for the state of the machine).
     fn health(&self, out: &mut dyn Write) {
@@ -109,6 +107,7 @@ impl Status<'_> {
         }
     }
 
+    /// Writes the whole report.
     #[allow(clippy::too_many_lines)]
     pub fn report(&self, schedule: &Schedule<'_>, out: &mut dyn Write) {
         let paths = self.paths;

@@ -23,7 +23,7 @@ pub(in crate::cli) fn setup(
             .then(ask_role)
             .flatten()
     });
-    crate::setup::setup(paths, &logger, &locks, owner, role)?;
+    let changed = crate::setup::setup(paths, &logger, &locks, owner, role)?;
     let roles = crate::roles::Roles::read(paths);
     let runner = SystemRunner::with_path(PRODUCTION_PATH);
     let superblocks = crate::setup::write_superblock_rule(paths, &logger)?;
@@ -46,6 +46,9 @@ pub(in crate::cli) fn setup(
         let runner = SystemRunner::with_path(PRODUCTION_PATH);
         crate::units::enable(paths, &runner, &logger, roles, crate::web::enabled(paths))?;
     } else {
+        if changed {
+            crate::units::take_up(&runner, &logger, crate::web::enabled(paths));
+        }
         crate::units::enable_added(&runner, &logger, crate::web::enabled(paths));
     }
     Ok(())

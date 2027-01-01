@@ -796,13 +796,14 @@ pub(super) fn http(ctx: &Ctx, entry: &HttpEntry) -> CheckResult {
         entry.codes.iter().any(|c| c == code)
     };
     if !expected {
+        let wanted = if entry.codes.is_empty() {
+            "below 400".to_owned()
+        } else {
+            entry.codes.join(" ")
+        };
         return CheckResult::fail(
             &key,
-            &format!(
-                "{}: HTTP {code} (expected: {})",
-                entry.name,
-                entry.codes.join(" ")
-            ),
+            &format!("{}: HTTP {code} (expected: {wanted})", entry.name),
         );
     }
     if let Some(pattern) = &entry.pattern

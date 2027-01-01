@@ -790,6 +790,26 @@ fn a_broken_connection_is_left_to_the_next_start_and_half_an_hour_of_them_alerts
 }
 
 #[test]
+fn an_all_clear_that_comes_later_counts_no_pulls() {
+    let mut rig = rig();
+    rig.sim.plan.lock().unwrap().rsync_exit = 12;
+    for quarter in 0..3 {
+        rig.pull_at(NOW + 90 + quarter * 900);
+    }
+    rig.sim.plan.lock().unwrap().rsync_exit = 0;
+    rig.deliver = false;
+    rig.pull();
+    rig.deliver = true;
+    rig.pull();
+    let sent = rig.sent.lock().unwrap();
+    let last = sent.last().unwrap();
+    assert!(
+        last.contains("works again") && last.contains("\nFailed before: since 2026-12-12 10:01"),
+        "{last}"
+    );
+}
+
+#[test]
 fn failures_within_minutes_do_not_alert_and_do_not_add_up_over_days() {
     let rig = rig();
     let fails = |status| rig.sim.plan.lock().unwrap().rsync_exit = status;

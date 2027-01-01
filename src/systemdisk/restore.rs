@@ -27,6 +27,9 @@ const AIO_SERIES: [&str; 3] = [
     "additional-host-mounts",
 ];
 const SYSTEM_SERIES: &str = "-system-disk";
+/// How the new system is mounted while it is filled: as AXIOM wants a system
+/// on Btrfs (V-657). [`needed`] counts what the old one took compressed.
+const TOP: &str = "subvolid=5,compress=zstd:1";
 const QUICK: Duration = Duration::from_mins(5);
 const LONG: Duration = Duration::from_hours(48);
 pub const USAGE: &str = "Usage: axiom restore system --disk DEVICE --repo REPOSITORY [--state DAY] [--data MOUNTPOINT=DEVICE]... [--without MOUNTPOINT]... [--yes]";
@@ -316,6 +319,18 @@ pub fn data_mount_of<'a>(layout: &'a Layout, path: &str) -> Option<&'a DataMount
         .iter()
         .filter(|d| below(&d.target) && d.target.len() > own)
         .max_by_key(|d| d.target.len())
+}
+
+/// Of the options of a data disk those that count while it is filled: the
+/// subvolume and the compression.
+#[must_use]
+pub fn filling_options(options: &str) -> String {
+    let wanted = |o: &&str| o.starts_with("subvol=") || o.starts_with("compress");
+    options
+        .split(',')
+        .filter(wanted)
+        .collect::<Vec<_>>()
+        .join(",")
 }
 
 /// What the run does with the recorded data disks.
@@ -745,11 +760,13 @@ impl Restore<'_> {
                 .ok()
                 .map(|t| t.trim().to_owned())
                 .filter(|t| !t.is_empty());
-            let subvolume = data.options.split(',').find(|o| o.starts_with("subvol="));
-            match (elsewhere, subvolume) {
-                (Some(mounted), None) => self.mount(&["--bind", &mounted], &at)?,
-                (_, Some(option)) => self.mount(&["-o", option, device], &at)?,
-                (None, None) => self.mount(&[device], &at)?,
+            let options = filling_options(&data.options);
+            match elsewhere {
+                Some(mounted) if !options.contains("subvol=") => {
+                    self.mount(&["--bind", &mounted], &at)?;
+                }
+                _ if options.is_empty() => self.mount(&[device], &at)?,
+                _ => self.mount(&["-o", &options, device], &at)?,
             }
         }
         for path in &layout.targets {
@@ -911,7 +928,7 @@ impl Restore<'_> {
 
         let (top, target) = (work.join("top"), work.join("target"));
         let device = self.root_node(&layout)?;
-        self.mount(&["-o", "subvolid=5", &device], &top)?;
+        self.mount(&["-o", TOP, &device], &top)?;
         let repository = self.request.repository.clone();
         self.create_subvolumes(&layout, &top)?;
         self.mount_system(&layout, &target)?;

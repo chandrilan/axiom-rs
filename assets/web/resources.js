@@ -160,19 +160,20 @@ const colour = name => `hsl(${hues.get(name) ?? [...name].reduce((a, c) => a + c
 // Looking back (V-552): where the window of these ranges begins, null for the
 // present one; its length and step in seconds.
 const WINDOWS = { hour: [3600, 60], h6: [21600, 300], h12: [43200, 300], day: [86400, 300], week: [604800, 3600] };
-let since = null, old = null, asking = '', gone = false;
+let since = null, old = null, asking = '', gone = '';
 const address_ = () => { const [whole, step] = WINDOWS[span]; return `/gate/live/past?from=${since}&step=${step}&n=${whole / step}` };
 const lookBack = async () => {
   if (since === null || !WINDOWS[span]) return;
-  const url = address_(); if (old?.url === url || asking === url) return;
-  asking = url; gone = false;
-  try { const found = await read(url); old = { url, found } } catch { gone = true }
+  // What was refused is asked for again only by `load`, not by every drawing.
+  const url = address_(); if (old?.url === url || asking === url || gone === url) return;
+  asking = url;
+  try { const found = await read(url); old = { url, found }; gone = '' } catch { gone = url }
   if (asking === url) { asking = ''; paint() }
 };
 const moveTo = from => {
   const whole = WINDOWS[span][0], now = Date.now() / 1000;
   since = from === null || from + whole >= now ? null : Math.round(from);
-  cursor = null; zoom = 1; gone = false; paint();
+  cursor = null; zoom = 1; gone = ''; paint();
 };
 
 // The chosen range as { start, step, n, avg, max }.
@@ -390,7 +391,8 @@ const turned = new Set();
 const files = new Map();
 const file = (name, fresh) => {
   const had = files.get(name);
-  if (!had || (fresh && Date.now() - had.at > 60000)) {
+  // One that did not come is asked for again as well.
+  if (!had || ((fresh || had.data === null) && Date.now() - had.at > 60000)) {
     const next = { at: Date.now(), data: had?.data }; files.set(name, next);
     fetch(name.startsWith('/') ? name : 'procs/' + name, { cache: 'no-store', redirect: 'error' }).then(r => r.ok ? r.json() : null).catch(() => null).then(d => { next.data = d; point(cursor, true) });
   }
@@ -430,9 +432,12 @@ const programs = asked_ => {
     }
     return { day: false, measured: sec.long, list: [...found.values()] };
   }
-  const start = sec.from - sec.from % 86400, day = file(`day-${start}.json`, start + 86400 > now - 120);
-  if (day === undefined) return;
-  for (const [path, unit, count, sums, most] of day?.p || []) add(path, unit, count, sums.map(x => x / day.n), most);
+  // A point of a long range is several days: each counts with its minutes.
+  const days = [];
+  for (let t = sec.from - sec.from % 86400; t < Math.min(to, now); t += 86400) days.push(file(`day-${t}.json`, t + 86400 > now - 120));
+  if (days.some(x => x === undefined)) return;
+  const minutes = sum(days, x => x?.n || 0);
+  for (const day of days) for (const [path, unit, count, sums, most] of day?.p || []) add(path, unit, count, sums.map(x => x / minutes), most);
   return { day: true, list: [...found.values()] };
 };
 const middle = list => { const k = known(list); return k.length ? sum(k, x => x) / k.length : null };
@@ -718,7 +723,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const span_ = sec.long >= 86400 ? date(sec.from) : sec.long < 60 ? new Date(sec.from * 1000).toLocaleTimeString('de-DE') : (sec.long >= 3600 ? date(sec.from) + ', ' : '') + clock(sec.from);
     // Where the programs were measured over a longer time than the point, the
     // list says so.
-    const about = sec.long >= 86400 ? tr('average of the day') : tr`average over ${sec.long === 60 ? tr`${1} min` : long(sec.long)}` + (notes && notes.measured > sec.long * 1.5 ? ' · ' + tr`programs over ${long(notes.measured)}` : '');
+    const about = sec.long > 86400 ? tr`average over ${long(sec.long)}` : sec.long === 86400 ? tr('average of the day') : tr`average over ${sec.long === 60 ? tr`${1} min` : long(sec.long)}` + (notes && notes.measured > sec.long * 1.5 ? ' · ' + tr`programs over ${long(notes.measured)}` : '');
     const head = h('b', {}, `${span_} · ${unit(added)}` + (total ? ` (${percent(added / total * 100)})` : ''), h('small', { class: 'dim' }, document.createTextNode(about)));
     const step_ = (to, sign, text) => h('button', { class: 'rfull', 'data-k': `step:${id}:${sign}`, title: tr(text), 'aria-label': tr(text), disabled: to < v.start || to >= v.start + v.n * v.step, on: { click: () => { pointed = ''; hold({ id, t: to }) } } }, sign);
     into.replaceChildren(...[
@@ -726,7 +731,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       h('ul', {}, busy.slice(0, count).map(li), !all && rest.length > 0 && li({ plain: true, name: 'Rest', title: tr`${rest.length} more`, value: sum(rest, x => x.value) }, count), spare !== null && li({ plain: true, name: 'free', title: tr('Free'), value: spare, col: 'color-mix(in srgb, var(--traffic) 30%, transparent)' }, 99)),
       all && !every && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${busy.length})`),
       idle.length > 0 && h('details', { class: 'fold', open: idleOpen, on: { toggle: e => { idleOpen = e.target.open } } }, h('summary', {}, tr`${num(idle.length)} at 0.0 %`), h('ul', {}, idle.map((x, n) => li(x, busy.length + n)))),
-      all && notes?.day && h('p', { class: 'dim' }, tr('Programs: the average and the highest value of the whole day (UTC).')),
+      all && notes?.day && h('p', { class: 'dim' }, tr('Programs: the average and the highest value of whole days (UTC).')),
       all && id in PROCS && mode !== 'total' && notes === undefined && h('p', { class: 'dim' }, tr('One moment.')),
     ].filter(Boolean));
   };
@@ -793,7 +798,7 @@ const address = () => { const v = view(), at = v && cursor !== null ? v.start + 
 let wanted = null;
 const arrive = () => {
   const [page, range, at, name] = location.hash.slice(1).split('/'); if (page !== 'resources' || !RANGES.some(r => r[0] === range)) return;
-  span = range === 'fine' ? 'hour' : range; wanted = +at || null; chosen = decodeURIComponent(name || '');
+  span = range; wanted = +at || null; chosen = AX.ui.decoded(name || '');
 };
 arrive(); addEventListener('hashchange', () => { arrive(); paint(); load() });
 
@@ -801,7 +806,7 @@ arrive(); addEventListener('hashchange', () => { arrive(); paint(); load() });
 const built = new Map();
 const once = (id, state, make) => { if (built.get(id) !== state) { built.set(id, state); put(id, make()) } };
 const chips = (id, list, on, set) => once(id, JSON.stringify([list, on]), () => list.map(([k, t]) => h('button', { 'data-k': id + k, 'aria-pressed': String(on === k), on: { click: () => { set(k); paint() } } }, t)));
-const choose = k => { span = k; cursor = null; zoom = 1; pick = 0; since = null; gone = false };
+const choose = k => { span = k; cursor = null; zoom = 1; pick = 0; since = null; gone = '' };
 // V-567: a button in the look of the others opens the browser's own picker.
 const dayButton = (value, day, label = date(day.getTime() / 1000)) => {
   const input = h('input', { type: 'date', tabindex: '-1', 'aria-hidden': 'true', value, on: { change: e => e.target.value && moveTo(new Date(e.target.value + 'T00:00:00').getTime() / 1000) } });
@@ -869,7 +874,7 @@ const paint = () => {
   const v = view();
   shownSpan(v);
   if (v && near) rank(v);
-  if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr(since === null || !WINDOWS[span] ? 'The first measurements come within a minute.' : gone ? 'Looking back needs the second lock to be open.' : 'One moment.')));
+  if (!v || !near) return put('rescharts', h('p', { class: 'dim' }, tr(since === null || !WINDOWS[span] ? 'The first measurements come within a minute.' : gone === address_() ? 'Looking back needs the second lock to be open.' : 'One moment.')));
   if (wanted) { const i = Math.round((wanted - v.start) / v.step); cursor = i >= 0 && i < v.n ? i : null; wanted = null }
   if (cursor !== null && cursor >= v.n) cursor = null;
   // A listed moment that left the range takes its list along.
@@ -913,7 +918,7 @@ const paint = () => {
 
 const read = async name => { const r = await fetch(name, { cache: 'no-store', redirect: 'error' }); if (!r.ok) throw new Error(r.status); return r.json() };
 const load = async () => {
-  if (loading) return; loading = true;
+  if (loading) return; loading = true; gone = '';
   try {
     near = await read('res.json');
     if ((against || !SHORT[span] && !OF_DAY[span]) && (!far || near.at - far.at > 900)) far = await read('res-long.json');
