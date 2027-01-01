@@ -286,7 +286,7 @@ const takeFine = found => {
 };
 // AXIOM's own feed works harder while somebody looks: left out of the short
 // curves, unless it is asked for (V-575).
-let own = (() => { try { return localStorage.getItem('axiom-own') === 'on' } catch { return false } })();
+let own = (() => { try { return localStorage.getItem('axiom-own') !== 'off' } catch { return true } })();
 const without = v => {
   if (own) return v;
   for (const [unit, column, per] of [['u.cpu:axiom-feed', 'cpu', near?.cores || 1], ['u.mem:axiom-feed', 'mem.used', 1]]) {
@@ -569,10 +569,12 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const rows = [...split.filter(x => fits(x.name, mode)).map(x => [x.name, x.line[i]]), ...(host ? [[null, host]] : [])].filter(x => x[1] !== null && x[1] !== undefined && x[1] > 0).sort((a, b) => b[1] - a[1]);
     // What the host takes, service by service; what none of them does, is the
     // kernel and what started and ended in between.
-    let services = [];
+    let services = [], folded = false;
     if (host && (k === 'cpu' || k === 'mem')) {
       const list = users(v, k, 'host').map(x => [x.name, x.line[i]]).filter(x => x[1] > 0).sort((a, b) => b[1] - a[1]);
-      const top = list.slice(0, 5), others = list.slice(5), left = host - sum(list, x => x[1]);
+      // All of them once the list is opened in full.
+      const top = all && every ? list : list.slice(0, 5), others = list.slice(top.length), left = host - sum(list, x => x[1]);
+      folded = others.length > 0;
       services = list.length ? [...top, ...(others.length ? [[tr`${others.length} more`, sum(others, x => x[1])]] : []), ...(left > 0 ? [[tr('Kernel and short-lived'), left]] : [])] : [];
     }
     // Of the RAM of the server the share of the sum.
@@ -583,7 +585,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     into.replaceChildren(...[
       all ? h('div', { class: 'rtop' }, head, h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
       h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, mode), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
-      all && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
+      all && !every && (rest.length > 0 || folded) && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
       services.length > 0 && h('b', {}, tr('Services on the host')),
       services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('AXIOM: schedule and web page') : jobName(name), x))),
     ].filter(Boolean));
