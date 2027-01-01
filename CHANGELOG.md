@@ -4,6 +4,12 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** a button "100 %" beside the zoom of "Resources" scales up to what there is: 100 % for percentages, all of the RAM, all of the swap. In the Host view the containers then show in full. It replaces "Percent scale" under "⋯".
+
 ## 0.65.0 (2027-01-01)
 
 ### Before the update

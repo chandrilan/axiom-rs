@@ -132,6 +132,8 @@ const DAY_ = [[86400, 'One day before'], [604800, 'One week before']];
 const OF_DAY = { h6: 72, h12: 144, day: 288 };
 const BEFORE = { h6: DAY_, h12: DAY_, hour: [[86400, 'One day before'], [604800, 'One week before']], day: [[86400, 'One day before'], [604800, 'One week before']], week: [[604800, 'One week before']] };
 let against = 0, pick = 0, pointed = '', live = [], near = null, far = null, fine = null, chosen = '', cursor = null, drawn = [], loading = false, zoom = 1, centre = 1;
+// Whether the scales end at what there is instead of fitting the values.
+let full_scale = kept('axiom-scale', ['full'], '') === 'full';
 // Whose list stands below the charts: under "Total" that of the containers.
 const group_ = () => show === 'total' ? 'container' : show;
 // The kinds that are measured for each service of the host: no network.
@@ -543,9 +545,12 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // the picture at the top (V-487).
   // The speed of the internet line, down and up, in bytes a second (V-676).
   const limits = id === 'net' ? (near?.line || []).map((mbit, n) => mbit && { rate: mbit * 125000, col: n ? 'var(--traffic)' : 'var(--line2)', text: n ? tr`Line up ${mbit} Mbit/s` : tr`Line down ${mbit} Mbit/s` }).filter(Boolean) : [];
-  const most = Math.max(1e-9, ...limits.map(l => l.rate), ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(host_top ? [host_top * 1.25] : areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  const most = Math.max(1e-9, ...limits.map(l => l.rate), ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(host_top && !full_scale ? [host_top * 1.25] : areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   // Percentages fit the values, or always go up to 100: chosen under "⋯".
-  const highest = !host_top && top || (!host_top && unit === percent && $('scale').value === 'full' ? 100 : unit === percent && most <= 100.5 ? Math.min(100, round_(most * 1.02, 1000)) : round_(most * 1.02, unit === ram ? 1024 : 1000));
+  // "100 %": the scale ends at what there is, where there is such a thing.
+  const there = !full_scale ? 0 : unit === percent ? 100 : ['mem', 'swap'].includes(id) ? Math.max(0, ...known(v.avg[id + '.all'] || [])) : 0;
+  const fitted = there ? 0 : host_top;
+  const highest = there && most <= there * 1.005 ? there : !fitted && top || (unit === percent && most <= 100.5 ? Math.min(100, round_(most * 1.02, 1000)) : round_(most * 1.02, unit === ram ? 1024 : 1000));
   const single = shown.length === 1 && !areas.length && !overlay;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
@@ -790,6 +795,7 @@ const paint = () => {
   $('rescmp').hidden = !BEFORE[span] || since !== null;
   once('resback', span, () => [[0, 'No comparison'], ...BEFORE[span] || []].map(([k, t]) => h('option', { value: k }, tr(t))));
   $('resback').value = BEFORE[span]?.some(x => x[0] === against) ? against : 0;
+  $('resfull').setAttribute('aria-pressed', String(full_scale));
   $('reszin').disabled = zoom >= 64; $('reszout').disabled = zoom <= 1;
   lookBack();
   const v = view();
@@ -880,8 +886,7 @@ const shut = () => {
   if (from) { const { name, at } = from; from = null; enlarge(name); scrollTo(0, at); return }
   big = []; detail = ''; put('bigbody'); paint(); scrollTo(0, left);
 };
-try { $('scale').value = localStorage.getItem('axiom-scale') === 'full' ? 'full' : 'fit' } catch { $('scale').value = 'fit' }
-$('scale').addEventListener('change', e => { keep('axiom-scale', e.target.value); paint() });
+$('resfull').addEventListener('click', () => { full_scale = !full_scale; keep('axiom-scale', full_scale ? 'full' : 'fit'); paint() });
 try { $('peaks').value = localStorage.getItem('axiom-peaks') === 'on' ? 'on' : 'off' } catch { $('peaks').value = 'off' }
 $('peaks').addEventListener('change', e => { keep('axiom-peaks', e.target.value); paint() });
 $('bigtwo').addEventListener('change', e => { big = [big[0], e.target.value].filter(Boolean); paint() });

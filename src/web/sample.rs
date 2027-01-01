@@ -256,6 +256,7 @@ pub(super) fn memory(root: &Path) -> Vec<(String, f64)> {
         }
     }
     if let (Some(all), Some(free)) = (kib("SwapTotal"), kib("SwapFree")) {
+        found.push(("swap.all".to_owned(), real(all * 1024)));
         found.push((
             "swap.used".to_owned(),
             real(all.saturating_sub(free) * 1024),
