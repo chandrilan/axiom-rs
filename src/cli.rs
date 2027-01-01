@@ -55,13 +55,17 @@ pub fn run(
         inner: err,
         seen: Vec::new(),
     };
-    let code = match waits(args, paths, owner) {
-        Some((job, reason)) => {
+    let code = if let Some((job, reason)) = waits(args, paths, owner) {
             let _ = writeln!(out, "{job}: not now, {reason}.");
             0
-        }
-        None => dispatch(args, paths, owner, clock, out, &mut tee),
-    };
+        } else {
+            if owner == OwnerCheck::Root
+                && let Some(job) = going_on(args)
+            {
+                crate::defer::begin(paths, &job, clock.now);
+            }
+            dispatch(args, paths, owner, clock, out, &mut tee)
+        };
     let mut told = crate::notify::reports_received() > received_before;
     let scheduled = std::env::var_os("AXIOM_TICK_JOB");
     if code == crate::error::BUSY {
@@ -70,7 +74,7 @@ pub fn run(
         if owner == OwnerCheck::Root
             && let Some(job) = &scheduled
         {
-            settle_deferral(paths, args, &job.to_string_lossy());
+            settle_busy(paths, &job.to_string_lossy());
         }
         return if scheduled.is_some() { 0 } else { code };
     }
@@ -105,12 +109,17 @@ pub fn run(
         }
     }
     if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
+        // A run by hand of what leaves its note also closes it.
+        if scheduled.is_none()
+            && let Some(job) = going_on(args)
+        {
+            crate::defer::end(paths, &job);
+        }
         if let Some(job) = scheduled {
             let job = job.to_string_lossy();
             if bad_config {
                 // V-316: the tick starts it again once the file is valid.
-                let new_slot = std::env::var_os("AXIOM_TICK_NEW_SLOT").is_some();
-                let _ = crate::defer::mark(paths, &job, Some(&job), new_slot, clock.now);
+                let _ = crate::defer::mark(paths, &job, Some(&job), clock.now);
             } else {
                 settle_deferral(paths, args, &job);
             }
@@ -146,15 +155,45 @@ fn waits(args: &[String], paths: &Paths, owner: OwnerCheck) -> Option<(String, S
     crate::defer::gate_command(paths, &words)
 }
 
-/// The job ran: a retry that was pending is settled. An own script and the
-/// defragmentation do that themselves, because they may ask for another one.
+/// The job of this run, if a restart in its middle starts it anew (V-751):
+/// the one the tick started it for, or a defragmentation or scrub by hand.
+fn going_on(args: &[String]) -> Option<String> {
+    if args.iter().any(|a| a == "--dry-run") {
+        return None;
+    }
+    let tick = std::env::var("AXIOM_TICK_JOB").ok();
+    let words: Vec<&str> = args
+        .iter()
+        .map(String::as_str)
+        .filter(|w| *w != "--debug")
+        .collect();
+    let job = match (tick, words.as_slice()) {
+        (Some(job), _) => job,
+        (None, ["storage", "defrag"]) => "storage-defrag".to_owned(),
+        (None, ["storage", "scrub"]) => "storage-scrub".to_owned(),
+        _ => return None,
+    };
+    crate::defer::goes_on(&job).then_some(job)
+}
+
+/// The process of a scheduled job ended. An own script keeps its note
+/// itself.
 fn settle_deferral(paths: &Paths, args: &[String], job: &str) {
-    let asks_itself = args.first().is_some_and(|word| word == "script")
-        || matches!(args, [group, job, ..]
-            if (group == "storage" && (job == "defrag" || job == "tidy"))
-                || (group == "backup" && job == "check")
-                || (group == "updates" && job == "run"));
-    if !asks_itself {
+    if args.first().is_some_and(|word| word == "script") {
+    } else if crate::defer::goes_on(job) {
+        crate::defer::end(paths, job);
+    } else {
+        crate::defer::clear(paths, job);
+    }
+}
+
+/// Another run holds the lock and does the work. What may only wait for it
+/// (tidy beside a defragmentation, apt) stays noted; a second scrub or check
+/// right after the first would be one too many.
+fn settle_busy(paths: &Paths, job: &str) {
+    if matches!(job, "storage-defrag" | "storage-tidy" | "storage-apt") {
+        let _ = crate::defer::mark(paths, job, Some(job), 0);
+    } else {
         crate::defer::clear(paths, job);
     }
 }
@@ -219,17 +258,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_storage_job_that_put_itself_off_keeps_its_note() {
-        // V-739: the tidy asks itself to be started again.
+    fn a_job_that_put_itself_off_keeps_its_note_and_one_that_ran_does_not() {
+        // V-739, V-751.
         let dir = tempfile::tempdir().unwrap();
         let paths = Paths::with_root(dir.path());
-        for (word, job) in [("defrag", "storage-defrag"), ("tidy", "storage-tidy")] {
-            assert!(crate::defer::mark(&paths, job, Some(job), true, 100));
-            settle_deferral(&paths, &["storage".to_owned(), word.to_owned()], job);
-            assert_eq!(crate::defer::pending(&paths, job), Some(100), "{job}");
-        }
-        settle_deferral(&paths, &["backup".to_owned()], "storage-tidy");
-        assert_eq!(crate::defer::pending(&paths, "storage-tidy"), None);
+        let args = ["updates".to_owned(), "run".to_owned()];
+        crate::defer::begin(&paths, "storage-apt", 100);
+        assert!(!crate::defer::mark(
+            &paths,
+            "storage-apt",
+            Some("storage-apt"),
+            200
+        ));
+        settle_deferral(&paths, &args, "storage-apt");
+        assert_eq!(crate::defer::pending(&paths, "storage-apt"), Some(100));
+        // Deferred once, it ran at last: the note is gone.
+        crate::defer::begin(&paths, "storage-apt", 300);
+        settle_deferral(&paths, &args, "storage-apt");
+        assert_eq!(crate::defer::pending(&paths, "storage-apt"), None);
     }
 
     #[test]

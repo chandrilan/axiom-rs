@@ -1,8 +1,8 @@
-//! Deferral for the tick: a job that had to stay out of the way of a
-//! maintenance run asks the tick to start it again. It writes the time of
-//! its first deferral into `<run dir>/defer-<job>`; the tick retries every
-//! minute until the job runs. Only a job started by the tick asks; a run by
-//! hand never leaves a note behind.
+//! One note per job that is still open (V-751): `<state dir>/defer-<job>`
+//! holds the time since when. The tick starts such a job again, every minute
+//! until it has run, also after a restart. It is written when a job is put
+//! off, and for a job that goes on after a restart while it runs (a second
+//! line says so). How far it got is the job's own affair.
 
 use crate::fsutil;
 use crate::lock::{Locks, MaintenanceLock};
@@ -48,9 +48,16 @@ fn note(paths: &Paths, job: &str) -> PathBuf {
 /// [`mark`] for the job this process was started for by the tick.
 pub fn again(paths: &Paths, job: &str) {
     let tick = std::env::var("AXIOM_TICK_JOB").ok();
-    let new_slot = std::env::var_os("AXIOM_TICK_NEW_SLOT").is_some();
-    let now = jiff::Timestamp::now().as_second();
-    let _ = mark(paths, job, tick.as_deref(), new_slot, now);
+    let _ = mark(paths, job, tick.as_deref(), now());
+}
+
+/// The job left work behind, whoever started it.
+pub fn open(paths: &Paths, job: &str) {
+    let _ = mark(paths, job, Some(job), now());
+}
+
+fn now() -> i64 {
+    jiff::Timestamp::now().as_second()
 }
 
 /// What [`gate`] answers.
@@ -103,8 +110,30 @@ pub fn gate_command(paths: &Paths, words: &[&str]) -> Option<(String, String)> {
     Some((job.name.clone(), reason))
 }
 
-/// The job ran to its end. A shutdown keeps the note, so that the tick starts
-/// it anew after the boot (V-738).
+/// Whether a restart in the middle of this job starts it anew. The night
+/// and the updates have their own way back.
+#[must_use]
+pub fn goes_on(job: &str) -> bool {
+    matches!(
+        job,
+        "storage-defrag" | "storage-tidy" | "storage-scrub" | "storage-apt" | "borg-check"
+    )
+}
+
+/// A job that [`goes_on`] is at work from now.
+pub fn begin(paths: &Paths, job: &str, now: i64) {
+    write(paths, job, noted(paths, job).unwrap_or(now), true);
+}
+
+/// The process of the job ends. Still noted as at work, it has run to its
+/// end; a shutdown keeps the note, so that the tick starts it anew (V-738).
+pub fn end(paths: &Paths, job: &str) {
+    if running(paths, job) {
+        done(paths, job);
+    }
+}
+
+/// The job ran to its end, unless the machine goes down.
 pub fn done(paths: &Paths, job: &str) {
     if crate::signals::pending() != Some(SIGTERM) {
         clear(paths, job);
@@ -113,69 +142,59 @@ pub fn done(paths: &Paths, job: &str) {
 
 const SIGTERM: i32 = 15;
 
-/// The job asks to be started again. `true`: the note was written now (the
-/// caller says so once); `false`: it was already pending or the run was not
-/// started by the tick for this job.
+/// Notes that the job is to be started again. `true`: the note was written
+/// now (the caller says so once); `false`: it was already pending or the run
+/// was not started by the tick for this job.
 #[must_use]
-pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, new_slot: bool, now: i64) -> bool {
+pub fn mark(paths: &Paths, job: &str, tick_job: Option<&str>, now: i64) -> bool {
     if tick_job != Some(job) {
         return false;
     }
-    let file = note(paths, job);
-    if fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
-        let stamp = fs::read_to_string(&file)
-            .ok()
-            .and_then(|t| t.lines().next().map(str::to_owned))
-            .unwrap_or_default();
-        let valid =
-            !stamp.is_empty() && stamp.len() <= 12 && stamp.bytes().all(|b| b.is_ascii_digit());
-        // V-738: the first time stays until the job has run, so that a wait
-        // that does not end is seen.
-        let _ = new_slot;
-        if valid {
-            return false;
+    // V-738: the first time stays until the job has run, so that a wait
+    // that does not end is seen.
+    if let Some(since) = noted(paths, job) {
+        if running(paths, job) {
+            write(paths, job, since, false);
         }
+        return false;
     }
+    write(paths, job, now, false)
+}
+
+fn write(paths: &Paths, job: &str, since: i64, at_work: bool) -> bool {
     if fs::symlink_metadata(paths.state_dir()).is_err()
         && fsutil::create_private_dir(&paths.state_dir()).is_err()
     {
         return false;
     }
-    fsutil::write_atomic(&file, format!("{now}\n").as_bytes(), 0o600).is_ok()
+    let text = format!("{since}\n{}", if at_work { "running\n" } else { "" });
+    fsutil::write_atomic(&note(paths, job), text.as_bytes(), 0o600).is_ok()
 }
 
-/// The time of the first deferral, if one is pending.
-#[must_use]
-pub fn pending(paths: &Paths, job: &str) -> Option<i64> {
-    noted(paths, job)
-        .or_else(|| {
-            // V-485: an unfinished defragmentation also goes on after a restart,
-            // which takes the note in the run directory with it.
-            (job == "storage-defrag" && paths.state_dir().join(crate::defrag::RECORD).exists())
-                .then_some(0)
-        })
-        .or_else(|| {
-            // V-737: a scrub that a restart cut off.
-            (job == "storage-scrub" && scrub_is_open(paths)).then_some(0)
-        })
-}
-
-/// A round of the scrub is not finished and no scrub is at work.
-fn scrub_is_open(paths: &Paths) -> bool {
-    paths.root().join(crate::pi::scrub::ROUND).exists()
-        && Locks::open(paths.root().join("run")).is_ok_and(|locks| !locks.is_held("offsite-scrub"))
-}
-
-fn noted(paths: &Paths, job: &str) -> Option<i64> {
+fn text(paths: &Paths, job: &str) -> Option<String> {
     let file = note(paths, job);
     if !fs::symlink_metadata(&file).is_ok_and(|m| m.file_type().is_file()) {
         return None;
     }
-    let text = fs::read_to_string(&file).ok()?;
+    fs::read_to_string(&file).ok()
+}
+
+fn running(paths: &Paths, job: &str) -> bool {
+    text(paths, job).is_some_and(|t| t.lines().nth(1) == Some("running"))
+}
+
+fn noted(paths: &Paths, job: &str) -> Option<i64> {
+    let text = text(paths, job)?;
     let line = text.lines().next()?;
     (!line.is_empty() && line.len() <= 12 && line.bytes().all(|b| b.is_ascii_digit()))
         .then(|| line.parse().ok())
         .flatten()
+}
+
+/// Since when the job is open, if it is.
+#[must_use]
+pub fn pending(paths: &Paths, job: &str) -> Option<i64> {
+    noted(paths, job)
 }
 
 /// The job really runs now; whatever is pending is settled.
@@ -226,28 +245,37 @@ mod tests {
     }
 
     #[test]
-    fn only_the_tick_job_itself_asks_and_only_once_per_window() {
+    fn only_the_tick_job_itself_asks_and_the_first_time_stays() {
         let bench = Bench::new();
         let paths = &bench.paths;
-        assert!(!mark(paths, "previews", None, false, 100));
-        assert!(!mark(paths, "previews", Some("signups"), false, 100));
-        assert!(mark(paths, "previews", Some("previews"), false, 100));
-        // a retry keeps the first time
-        assert!(!mark(paths, "previews", Some("previews"), false, 160));
-        assert_eq!(
-            fs::read_to_string(note(paths, "previews")).unwrap(),
-            "100\n"
-        );
-        // a new slot does not start the waiting over (V-738)
-        assert!(!mark(paths, "previews", Some("previews"), true, 400));
-        assert_eq!(
-            fs::read_to_string(note(paths, "previews")).unwrap(),
-            "100\n"
-        );
+        assert!(!mark(paths, "previews", None, 100));
+        assert!(!mark(paths, "previews", Some("signups"), 100));
+        assert!(mark(paths, "previews", Some("previews"), 100));
+        assert!(!mark(paths, "previews", Some("previews"), 400));
+        assert_eq!(pending(paths, "previews"), Some(100));
         clear(paths, "previews");
-        assert_eq!(fs::read_to_string(note(paths, "previews")).unwrap(), "");
-        // an emptied or unreadable note is replaced even by a retry
-        assert!(mark(paths, "previews", Some("previews"), false, 500));
-        clear(paths, "none");
+        assert_eq!(pending(paths, "previews"), None);
+        assert!(mark(paths, "previews", Some("previews"), 500));
+    }
+
+    #[test]
+    fn a_note_of_a_run_goes_with_its_end_unless_it_asks_again() {
+        // V-751.
+        let bench = Bench::new();
+        let paths = &bench.paths;
+        begin(paths, "borg-check", 100);
+        assert_eq!(pending(paths, "borg-check"), Some(100));
+        end(paths, "borg-check");
+        assert_eq!(pending(paths, "borg-check"), None);
+        // Put off midway: the run asks, and its end keeps the note.
+        begin(paths, "storage-tidy", 100);
+        assert!(!mark(paths, "storage-tidy", Some("storage-tidy"), 200));
+        end(paths, "storage-tidy");
+        assert_eq!(pending(paths, "storage-tidy"), Some(100));
+        // Started again, it goes with the end.
+        begin(paths, "storage-tidy", 300);
+        end(paths, "storage-tidy");
+        assert_eq!(pending(paths, "storage-tidy"), None);
+        assert!(!goes_on("nightly") && !goes_on("backup"));
     }
 }

@@ -266,8 +266,6 @@ pub(in crate::cli) fn borg_check(
     let settings = crate::borgcheck::Settings::from_config(&services.config, paths)?;
     fsutil::create_private_dir(&paths.run_dir())?;
     let locks = Locks::open(paths.lock_dir())?;
-    // Noted while it runs: a restart starts the check anew (V-738).
-    crate::defer::again(paths, "borg-check");
     let checked = with_env(services, paths, clock, |env| {
         let now = || Timestamp::now().as_second();
         let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
@@ -278,6 +276,5 @@ pub(in crate::cli) fn borg_check(
         }
         check.run_all(depth)
     });
-    crate::defer::done(paths, "borg-check");
     checked?
 }

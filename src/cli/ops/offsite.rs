@@ -237,8 +237,18 @@ pub(in crate::cli) fn storage(
             let _ = writeln!(err, "axiom: ERROR: storage pull takes only --dry-run.");
             2
         }
-        "scrub" if rest.is_empty() && storage_node => note("scrub", scrub(rest)),
-        "scrub" if rest.is_empty() || rest == ["--dry-run"] => scrub(rest),
+        "scrub" if rest.is_empty() && storage_node => {
+            let code = note("scrub", scrub(rest));
+            open_round(paths);
+            code
+        }
+        "scrub" if rest.is_empty() || rest == ["--dry-run"] => {
+            let code = scrub(rest);
+            if rest.is_empty() {
+                open_round(paths);
+            }
+            code
+        }
         "scrub" => {
             let _ = writeln!(err, "axiom: ERROR: storage scrub takes only --dry-run.");
             2
@@ -320,6 +330,13 @@ pub(in crate::cli) fn storage(
     code
 }
 
+/// A round of the scrub with a file system still to do goes on (V-737).
+fn open_round(paths: &Paths) {
+    if paths.root().join(crate::pi::scrub::ROUND).exists() {
+        crate::defer::open(paths, "storage-scrub");
+    }
+}
+
 /// `axiom storage tidy [--dry-run]` (V-654). It never runs beside a
 /// defragmentation; what maintenance puts off the tick starts again (V-739).
 fn tidy(
@@ -345,10 +362,6 @@ fn tidy(
         return crate::pi::EXIT_BUSY;
     };
     let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
-    if !dry {
-        // Noted while it runs: a restart starts it anew (V-738).
-        crate::defer::again(paths, "storage-tidy");
-    }
     let words = |text: &str| {
         text.split_whitespace()
             .map(str::to_owned)
@@ -379,8 +392,6 @@ fn tidy(
     let now = clock.now;
     if stopped.get() {
         crate::defer::again(paths, "storage-tidy");
-    } else if !dry {
-        crate::defer::done(paths, "storage-tidy");
     }
     // A run that was put off midway keeps what it had rewritten.
     let mut lines = lines;
@@ -414,9 +425,6 @@ fn defrag(services: &super::Services, paths: &Paths, dry: bool, say: &dyn Fn(&st
         return crate::pi::EXIT_BUSY;
     };
     let busy = || crate::defer::maintenance_wait_reason(paths, &locks);
-    if !dry {
-        crate::defer::clear(paths, "storage-defrag");
-    }
     let chosen = services
         .config
         .text("BTRFS_MOUNTS")
@@ -430,9 +438,9 @@ fn defrag(services: &super::Services, paths: &Paths, dry: bool, say: &dyn Fn(&st
         busy: &busy,
     }
     .run(chosen, dry);
-    // Still noted: maintenance cut the pass off.
+    // Folders are left: maintenance or a restart cut the pass off.
     if !dry && record.exists() {
-        crate::defer::again(paths, "storage-defrag");
+        crate::defer::open(paths, "storage-defrag");
     }
     code
 }

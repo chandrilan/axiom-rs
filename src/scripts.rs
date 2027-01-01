@@ -433,7 +433,7 @@ pub struct Tick {
 
 fn defer_run(env: &Env<'_>, name: &str, tick: &Tick, reason: &str) {
     let logger = env.logger;
-    if defer::mark(env.paths, name, tick.job.as_deref(), tick.new_slot, env.now) {
+    if defer::mark(env.paths, name, tick.job.as_deref(), env.now) {
         logger.info(&format!(
             "Job {name} is deferred: {reason}. The tick tries again every minute."
         ));
@@ -485,7 +485,9 @@ pub fn run(
     ];
     command.cwd = script.parent().map(Path::to_owned);
     // Noted while it runs: a restart starts the script anew (V-738).
-    let _ = defer::mark(env.paths, name, tick.job.as_deref(), true, env.now);
+    if tick.job.as_deref() == Some(name) {
+        defer::begin(env.paths, name, env.now);
+    }
     let output = run_or_stop(
         env.runner,
         logger,

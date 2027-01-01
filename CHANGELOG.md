@@ -13,6 +13,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** "Details" and an enlarged chart scroll to the first chart, not up to the heading and the choice of the time range.
 
 ### Fixed
+- **Schedule:** one note says that a job is still open, for every job. A `storage-apt` that was put off once is no longer started again every minute, and one that a restart cuts off is started again. (V-751)
 - **Monitor:** a job that is at work is not reported as waiting for more than a day. (V-752)
 - **Storage:** a night that ends early, fails or never runs no longer leaves a gap: after 30 hours without one the monitor takes the measurement of the disks and says so in the log. (V-754)
 
