@@ -31,7 +31,7 @@ const ram = b => unit(b, 1024, ['B', 'KB', 'MB', 'GB', 'TB']);
 // whole processor.
 const ofAll = v => fix(v / (D?.cores || 1), 1) + ' %';
 const clock = t => new Date(t * 1000).toLocaleTimeString(loc === 'de-DE' ? loc : 'en-GB', { hour: '2-digit', minute: '2-digit' });
-const date = t => new Date(t * 1000).toLocaleDateString(loc === 'de-DE' ? loc : 'en-GB', { day: 'numeric', month: 'short' });
+const date = t => new Date(t * 1000).toLocaleDateString(loc === 'de-DE' ? loc : 'en-GB', { day: 'numeric', month: 'short' }).replace(/ /g, '\u00a0');
 const stamp = t => (D.at - t < 64800 && t <= D.at ? '' : date(t) + ', ') + clock(t);
 const long = x => x >= 172800 ? tr`${Math.round(x / 86400)} days` : x >= 7200 ? Math.round(x / 3600) + ' h' : x >= 120 ? Math.round(x / 60) + ' min' : Math.round(x) + ' s';
 const sum = (a, f) => a.reduce((t, x) => t + f(x), 0);

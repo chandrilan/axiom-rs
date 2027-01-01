@@ -4,6 +4,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** above a split chart only the containers, projects or services of the view are named; "Host", "Containers" and the rest are in the list of a moment.
+- **Web:** "?" and the enlarge button stand level with the title, the RAM sum has its own line, "100 %" looks like a button, dates no longer break, states of system services are translated and AXIOM units are named as elsewhere.
+
 ## 0.66.0 (2027-01-01)
 
 ### Before the update

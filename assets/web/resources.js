@@ -545,7 +545,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // the picture at the top (V-487).
   // The speed of the internet line, down and up, in bytes a second (V-676).
   const limits = id === 'net' ? (near?.line || []).map((mbit, n) => mbit && { rate: mbit * 125000, col: n ? 'var(--traffic)' : 'var(--line2)', text: n ? tr`Line up ${mbit} Mbit/s` : tr`Line down ${mbit} Mbit/s` }).filter(Boolean) : [];
-  const most = Math.max(1e-9, ...limits.map(l => l.rate), ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(host_top && !full_scale ? [host_top * 1.25] : areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
+  const most = Math.max(1e-9, ...limits.map(l => l.rate), ...shown.flatMap(l => known(v.avg[l[0]] || [])), ...(host_top && !full_scale ? [host_top] : areas.at(-1)?.high || []), ...known(overlay?.[0] || []), ...shown.flatMap(l => known(v.before?.[l[0]] || [])));
   // Percentages fit the values, or always go up to 100: chosen under "⋯".
   // "100 %": the scale ends at what there is, where there is such a thing.
   const there = !full_scale ? 0 : unit === percent ? 100 : ['mem', 'swap'].includes(id) ? Math.max(0, ...known(v.avg[id + '.all'] || [])) : 0;
@@ -555,8 +555,9 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
   const legend = !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
-  // Of a stack the five largest are named, each with its value.
-  const largest = areas.filter(a => !a.dim && a.other !== 'containers').sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0)).slice(0, 5), of_largest = [];
+  // Of a stack the five largest of the view are named, each with its value; the
+  // grey parts and the rest are in the list of a moment.
+  const largest = areas.filter(a => !a.dim && !a.other && a.title !== tr('Rest')).sort((a, b) => (middle(b.line) || 0) - (middle(a.line) || 0)).slice(0, 5), of_largest = [];
   const named = largest.length > 0 && h('p', { class: 'legend' }, largest.map(a => { const value = h('em', {}); of_largest.push(value); return h('span', {}, h('i', { css: { background: a.col } }), document.createTextNode(a.title), value) }));
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   // On a narrow screen nothing floats over the chart: the list below is all.
@@ -628,6 +629,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       now.textContent = at_(single ? text(value(all[0])) : areas.length ? text(whole) : '');
       if (id === 'mem') {
         const size = value(v.avg['mem.all'] || []), used = value(v.avg['mem.used'] || []);
+        now.classList.toggle('wide', !!(size && used !== null && used !== undefined));
         if (size && used !== null && used !== undefined) now.textContent = tr`${ram(used)} of ${ram(size)} used · ${ram(size - used)} free`;
       }
       const at = i === null ? [] : [...marks, ...happened].filter(m => m[0] < v.start + (i + 1) * v.step && m[1] >= v.start + i * v.step).map(m => m[2]);

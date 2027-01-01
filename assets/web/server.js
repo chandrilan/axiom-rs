@@ -41,7 +41,7 @@ const packages = D => {
 const units = D => {
   const all = D.units || []; $('svcw').hidden = !all.length; if (!all.length) return;
   const failed = all.filter(u => u[1] === 'failed'), up = all.filter(u => u[1] === 'failed' || u[2] === 'running'), off = all.filter(u => !up.includes(u));
-  const row = u => h('li', {}, h('span', {}, h('b', {}, text(u[0].replace(/^axiom-job-(.+?)(?:-\d+)+$/, '$1'))), h('small', {}, text(u[3]))), h('span', { class: u[1] === 'failed' ? 'lost' : 'dim' }, u[1] === 'failed' ? '✕ ' + tr('failed') : text(u[2])));
+  const row = u => h('li', {}, h('span', {}, h('b', {}, text(unitName(u[0]))), h('small', {}, text(u[3]))), h('span', { class: u[1] === 'failed' ? 'lost' : 'dim' }, u[1] === 'failed' ? '✕ ' + tr('failed') : tr(u[2])));
   $('svch').textContent = failed.length ? tr`${num(failed.length)} system services have failed` : tr`${num(up.length)} system services run`;
   put('svclist', up.map(row));
   $('svcrest').hidden = !off.length; $('svcrest').firstElementChild.textContent = tr`${num(off.length)} services do not run`;
