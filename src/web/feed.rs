@@ -462,6 +462,7 @@ pub struct Feed {
     round: u32,
     seconds: super::seconds::Seconds,
     logs: super::logs::Logs,
+    programs: super::procs::Sampler,
 }
 
 impl Feed {
@@ -481,6 +482,7 @@ impl Feed {
             round: 0,
             seconds: super::seconds::Seconds::default(),
             logs: super::logs::Logs::default(),
+            programs: super::procs::Sampler::default(),
         }
     }
 
@@ -520,6 +522,13 @@ impl Feed {
         let news = self.tail.read(env, &self.sources);
         // The list is kept here and written only for an open page (V-574).
         let watched = super::looked(env.paths, env.now);
+        // The programs as often as the page gets values, else every ten
+        // seconds: what one looks back at is there.
+        let every = if watched { pace } else { super::seconds::EVERY };
+        kept = kept.and(
+            self.programs
+                .tick(env, &dir, every, &self.sources.containers),
+        );
         self.unwritten |= !news.is_empty();
         if !news.is_empty() {
             for (request, live) in &news {

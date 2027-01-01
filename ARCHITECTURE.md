@@ -102,6 +102,7 @@ Web cockpit (`axiom web update`, the job `web` when `[web]` is on).
 - `country` (country of an address from the registries' lists)
 - `outside` (connections that begin here)
 - `sample` (measurements from `/proc`, `/sys` and the cgroups of the containers)
+- `procs` (every process: each minute for seven days, each day for good under `web/procs/`; every few seconds for the last hour in `/run/axiom/live`, handed out by the second lock)
 - `resources` (`res.json` and `res-long.json` for the page "Resources")
 - `seconds` (a value every five seconds for about a day, per server and container; the last hour for the second lock)
 - `store` (`web.db`)

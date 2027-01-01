@@ -1,20 +1,23 @@
 //! V-767: every process of the server, minute by minute, so that a moment of a
 //! chart can be opened: the path of the program, never its arguments, the
-//! container or service it belongs to, processor, memory, swap and disks. Of
-//! each minute the busiest by each of the four stay, seven days long.
+//! container or service it belongs to, processor, memory, swap and disks.
+//! Each minute stays seven days long; what of each was used a day, on average
+//! and at most, stays for good.
+//!
+//! For the ranges of seconds the feed looks at them as often as it reads its
+//! other values ([`Sampler`]); these looks stay an hour, in memory.
 
 use super::{Env, dir, sample::unit_name, store::Store, write_public};
 use crate::error::Result;
 use crate::exec::Command;
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::time::Duration;
 
-/// So many of each minute are kept, by each measure.
-const TOP: usize = 30;
 /// So long a minute is kept, in seconds.
 const KEEP: i64 = 7 * 86400;
 /// Under this name the ticks of the last look are kept. There are 100 a
@@ -122,8 +125,12 @@ fn path(dir: &Path, name: &str) -> String {
 /// `[path, percent of one core, bytes, how many, unit, swap, bytes a second
 /// of the disks]` of the busiest, and the counters of every process for the
 /// next look.
-fn gather(env: &Env<'_>, before: &Counters, seconds: i64) -> (Vec<Value>, Counters) {
-    let containers = containers(env);
+fn gather(
+    env: &Env<'_>,
+    containers: &BTreeMap<String, String>,
+    before: &Counters,
+    seconds: i64,
+) -> (Vec<Value>, Counters) {
     let mut found: BTreeMap<(String, String), (Use, u32)> = BTreeMap::new();
     let mut seen = Counters::new();
     for entry in fs::read_dir(env.paths.proc_dir())
@@ -146,7 +153,7 @@ fn gather(env: &Env<'_>, before: &Counters, seconds: i64) -> (Vec<Value>, Counte
         let old = before.get(&pid).copied().unwrap_or_default();
         let cgroup = fs::read_to_string(entry.path().join("cgroup")).unwrap_or_default();
         let (of, count) = found
-            .entry((path(&entry.path(), &name), unit(&cgroup, &containers)))
+            .entry((path(&entry.path(), &name), unit(&cgroup, containers)))
             .or_default();
         of.ticks += used.ticks.saturating_sub(old.0);
         of.disk += used.disk.saturating_sub(old.1);
@@ -154,21 +161,12 @@ fn gather(env: &Env<'_>, before: &Counters, seconds: i64) -> (Vec<Value>, Counte
         of.swap += used.swap;
         *count += 1;
     }
-    let all: Vec<_> = found.into_iter().collect();
-    let mut kept = BTreeSet::new();
-    let measures: [fn(&Use) -> u64; 4] = [|u| u.ticks, |u| u.memory, |u| u.swap, |u| u.disk];
-    for measure in measures {
-        let mut order: Vec<usize> = (0..all.len())
-            .filter(|&i| measure(&all[i].1.0) > 0)
-            .collect();
-        order.sort_by_key(|&i| std::cmp::Reverse(measure(&all[i].1.0)));
-        kept.extend(order.into_iter().take(TOP));
-    }
     let seconds = u64::try_from(seconds).unwrap_or(1).max(1);
-    let list = kept
+    // What uses nothing at all, as most threads of the kernel, says nothing.
+    let list = found
         .into_iter()
-        .map(|i| {
-            let ((path, unit), (used, count)) = &all[i];
+        .filter(|(_, (u, _))| u.ticks + u.memory + u.swap + u.disk > 0)
+        .map(|((path, unit), (used, count))| {
             #[allow(clippy::cast_precision_loss)]
             let share = (used.ticks * 10 / seconds) as f64 / 10.0;
             let disk = used.disk / seconds;
@@ -198,7 +196,12 @@ pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
         _ => (0, None),
     };
     let none = Counters::new();
-    let (minute, seen) = gather(env, before.as_ref().unwrap_or(&none), seconds);
+    let (minute, seen) = gather(
+        env,
+        &containers(env),
+        before.as_ref().unwrap_or(&none),
+        seconds,
+    );
     store.put(
         KEY,
         &serde_json::to_string(&(env.now, &seen)).unwrap_or_default(),
@@ -215,6 +218,7 @@ pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
         .ok()
         .and_then(|t| serde_json::from_str(&t).ok())
         .unwrap_or_default();
+    add_to_day(&folder, env.now, &minute)?;
     minutes.push(json!([env.now, minute]));
     write_public(&file, json!(minutes).to_string().as_bytes())?;
     for entry in fs::read_dir(&folder)?.flatten() {
@@ -229,10 +233,201 @@ pub fn record(env: &Env<'_>, store: &Store) -> Result<()> {
     Ok(())
 }
 
+/// The looks of the feed lie in files of so many seconds, and stay so long.
+const PART: i64 = 300;
+const FINE: i64 = 3900;
+/// Id of the group of each running container → its name, from the first
+/// process of each.
+fn groups(env: &Env<'_>, running: &BTreeMap<String, (u32, bool)>) -> BTreeMap<String, String> {
+    running
+        .iter()
+        .filter_map(|(name, (pid, _))| {
+            let of = env.paths.proc_dir().join(pid.to_string()).join("cgroup");
+            let text = fs::read_to_string(of).ok()?;
+            let id = text.trim_end().rsplit('/').next()?;
+            let id = id.strip_prefix("docker-")?.strip_suffix(".scope")?;
+            Some((id.to_owned(), name.clone()))
+        })
+        .collect()
+}
+
+/// Looks at the programs for the feed.
+#[derive(Default)]
+pub struct Sampler {
+    last: Option<(i64, Counters)>,
+}
+
+impl Sampler {
+    /// A look, if the last one is `pace` seconds old: a line `[time, seconds,
+    /// programs]` in the file of its five minutes in `folder`.
+    ///
+    /// # Errors
+    /// The file cannot be written.
+    pub fn tick(
+        &mut self,
+        env: &Env<'_>,
+        folder: &Path,
+        pace: i64,
+        running: &BTreeMap<String, (u32, bool)>,
+    ) -> Result<()> {
+        if self
+            .last
+            .as_ref()
+            .is_some_and(|(at, _)| (0..pace).contains(&(env.now - at)))
+        {
+            return Ok(());
+        }
+        let (seconds, before) = match self.last.take() {
+            Some((at, before)) if env.now - at <= 900 => (env.now - at, Some(before)),
+            _ => (0, None),
+        };
+        let none = Counters::new();
+        let (look, seen) = gather(
+            env,
+            &groups(env, running),
+            before.as_ref().unwrap_or(&none),
+            seconds,
+        );
+        self.last = Some((env.now, seen));
+        if before.is_none() {
+            return Ok(());
+        }
+        let file = folder.join(format!("procs-{}", env.now - env.now.rem_euclid(PART)));
+        let new = !file.exists();
+        let mut to = fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(&file)?;
+        writeln!(to, "{}", json!([env.now, seconds, look]))?;
+        if new {
+            to.set_permissions(fs::Permissions::from_mode(0o644))?;
+            for (start, old) in parts(folder) {
+                if start < env.now - FINE {
+                    let _ = fs::remove_file(old);
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The files of the looks with their beginning, the oldest first.
+fn parts(folder: &Path) -> Vec<(i64, std::path::PathBuf)> {
+    let mut found: Vec<_> = fs::read_dir(folder)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let start = name.to_str()?.strip_prefix("procs-")?.parse().ok()?;
+            Some((start, e.path()))
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+/// The looks of the feed that make up the time from `from` to `to`, as a JSON
+/// array: those after its beginning, up to the first at or after its end.
+#[must_use]
+pub fn looks(folder: &Path, from: i64, to: i64) -> String {
+    let mut found = Vec::new();
+    'files: for (start, file) in parts(folder) {
+        if start + PART <= from {
+            continue;
+        }
+        for line in fs::read_to_string(file).unwrap_or_default().lines() {
+            let at = line
+                .trim_start_matches('[')
+                .split(',')
+                .next()
+                .and_then(|t| t.parse::<i64>().ok());
+            match at {
+                // A look far after the end does not stand for it.
+                Some(at) if at > from && at < to + 15 => {
+                    found.push(line.to_owned());
+                    if at >= to {
+                        break 'files;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    format!("[{}]", found.join(","))
+}
+
+/// One program in the summary of a day: path, unit, most of them at once, the
+/// sums of processor, memory, swap and disks over the minutes, and the highest
+/// of each.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Line(String, String, u64, [f64; 4], [f64; 4]);
+
+/// The summary of a day (UTC): so many minutes were measured, and what each
+/// program used in them.
+#[derive(serde::Serialize, serde::Deserialize, Default)]
+struct Day {
+    n: u32,
+    p: Vec<Line>,
+}
+
+fn add_to_day(folder: &Path, now: i64, minute: &[Value]) -> Result<()> {
+    let file = folder.join(format!("day-{}.json", now - now.rem_euclid(86400)));
+    let mut day: Day = fs::read_to_string(&file)
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default();
+    day.n += 1;
+    for entry in minute {
+        let text = |i: usize| entry[i].as_str().unwrap_or_default();
+        let (path, unit) = (text(0), text(4));
+        let found = day.p.iter().position(|l| l.0 == path && l.1 == unit);
+        let at = found.unwrap_or_else(|| {
+            day.p.push(Line(
+                path.to_owned(),
+                unit.to_owned(),
+                0,
+                [0.0; 4],
+                [0.0; 4],
+            ));
+            day.p.len() - 1
+        });
+        let line = &mut day.p[at];
+        line.2 = line.2.max(entry[3].as_u64().unwrap_or(0));
+        for (k, i) in [1, 2, 5, 6].into_iter().enumerate() {
+            let value = entry[i].as_f64().unwrap_or(0.0);
+            line.3[k] += value;
+            line.4[k] = line.4[k].max(value);
+        }
+    }
+    write_public(
+        &file,
+        serde_json::to_string(&day).unwrap_or_default().as_bytes(),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::testing::Bench;
+
+    #[test]
+    fn the_looks_of_the_feed_give_the_time_asked_for() {
+        let b = Bench::new();
+        let folder = b.paths.run_dir().join("live");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("procs-3000"),
+            "[3001,1,[]]\n[3004,3,[]]\n[3007,3,[]]\n",
+        )
+        .unwrap();
+        assert_eq!(looks(&folder, 3001, 3002), "[[3004,3,[]]]");
+        assert_eq!(
+            looks(&folder, 3000, 3007),
+            "[[3001,1,[]],[3004,3,[]],[3007,3,[]]]"
+        );
+        assert_eq!(looks(&folder, 3100, 3200), "[]");
+    }
 
     #[test]
     fn a_minute_is_kept_with_paths_and_owners_for_seven_days() {
@@ -272,5 +467,10 @@ mod tests {
             format!("[[{},[[\"[srv]\",10.0,4096,1,\"app\",0,0]]]]", now + 60)
         );
         assert!(!old.join("0.json").exists());
+        // The summary of the day stays.
+        assert_eq!(
+            fs::read_to_string(old.join("day-3542400.json")).unwrap(),
+            "{\"n\":1,\"p\":[[\"[srv]\",\"app\",1,[10.0,4096.0,0.0,0.0],[10.0,4096.0,0.0,0.0]]]}"
+        );
     }
 }

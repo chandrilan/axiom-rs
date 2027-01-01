@@ -193,6 +193,12 @@ impl Live {
         crate::web::resources::past(&self.place.join("search"), &ask.query).to_string()
     }
 
+    /// The programs of `from` to `to`, as the feed looked at them.
+    pub fn programs(&self, ask: &Ask) -> String {
+        let time = |key: &str| ask.value(key).parse::<i64>().unwrap_or(0);
+        crate::web::procs::looks(&self.place.join("live"), time("from"), time("to"))
+    }
+
     /// Serves a stream until the browser goes away, is locked, or an hour
     /// has passed. `open` tells whether the browser is still unlocked.
     pub fn stream(&self, ask: &Ask, out: &mut impl Write, open: &dyn Fn() -> bool) {

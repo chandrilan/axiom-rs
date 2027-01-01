@@ -612,6 +612,10 @@ pub fn run() -> Result<()> {
                             "/gate/live/seconds" => {
                                 Some(Answer::file("application/json", live.seconds().as_bytes()))
                             }
+                            "/gate/live/programs" => Some(Answer::file(
+                                "application/json",
+                                live.programs(&ask).as_bytes(),
+                            )),
                             "/gate/live/past" => {
                                 Some(Answer::file("application/json", live.past(&ask).as_bytes()))
                             }

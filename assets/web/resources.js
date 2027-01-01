@@ -374,54 +374,62 @@ const events = v => {
 const work = v => v.step > 3600 ? [] : (AX.ui.data()?.nights || []).filter(x => x[4] - x[3] >= 60 && x[4] > v.start && x[3] < v.start + v.n * v.step).map(x => [x[3], x[4], x[1]]);
 const when = (v, i) => { const t = v.start + i * v.step; return v.step >= 86400 ? date(t) : v.step >= 3600 ? date(t) + ', ' + clock(t) : v.step < 60 ? new Date(t * 1000).toLocaleTimeString('de-DE') : clock(t) };
 const known = list => list.filter(x => x !== null && x !== undefined);
-// V-767: the processes of a moment, from the file of its hour; of a longer
-// step the mean of its minutes. Of each process: processor, bytes of RAM, of
-// swap and a second of the disks.
-const hours = new Map(); let idleOpen = false;
-// The name whose processes are listed.
-let opened = '';
-// The charts of what is noted for each process.
-const PROCS = ['cpu', 'mem', 'swap', 'disk'];
-const hourOf = t => {
-  const had = hours.get(t), fresh = t + 3600 > Date.now() / 1000;
-  if (had && (!fresh || Date.now() - had.at < 60000)) return had.list;
-  const list = fetch(`procs/${t}.json`, { cache: 'no-store', redirect: 'error' }).then(r => r.ok ? r.json() : []).catch(() => []);
-  hours.set(t, { at: Date.now(), list });
-  return list;
+// A moment stands for the time of its point: every number in its list is of
+// that section.
+const section = (v, i) => ({ from: Math.round(v.start + i * v.step), long: v.step });
+// The charts of what is noted for each program, and its column in a minute.
+const PROCS = { cpu: 0, mem: 1, swap: 2, disk: 3 };
+// Rows of a list that are opened or shut against the rule: the five largest
+// are open.
+const turned = new Set();
+// The files with the programs: of each hour its minutes, kept 7 days, and of
+// each day its sums, kept for good.
+const files = new Map();
+const file = (name, fresh) => {
+  const had = files.get(name);
+  if (!had || (fresh && Date.now() - had.at > 60000)) {
+    const next = { at: Date.now(), data: had?.data }; files.set(name, next);
+    fetch(name.startsWith('/') ? name : 'procs/' + name, { cache: 'no-store', redirect: 'error' }).then(r => r.ok ? r.json() : null).catch(() => null).then(d => { next.data = d; point(cursor, true) });
+  }
+  return files.get(name).data;
 };
-const procsAt = (id, from, step, cores, wanted, title) => {
-  const box = h('div', { class: 'atprocs' }), span_ = Math.max(step, 60), to = from + span_;
-  const first = from - from % 3600, files = [];
-  for (let t = first; t < to && files.length <= 25; t += 3600) files.push(t);
-  const head = text => h('b', {}, title ? `${title} · ${text}` : text);
-  const say = x => box.replaceChildren(head(tr('Processes')), h('p', { class: 'dim' }, x));
-  if (from < Date.now() / 1000 - 7 * 86400) { say(tr('Processes are kept for 7 days.')); return box }
-  if (files.length > 25) { say(tr('Choose a shorter range to see the processes.')); return box }
-  Promise.all(files.map(hourOf)).then(all => {
-    // A step shorter than a minute takes the minute it lies in.
-    let minutes = all.flat().filter(m => m[0] >= from && m[0] < to);
-    if (!minutes.length && step < 60) minutes = all.flat().filter(m => Math.abs(m[0] - from) <= 60).slice(-1);
-    // Swap and disks are noted since a later version.
-    const column = { cpu: 1, mem: 2, swap: 5, disk: 6 }[id];
-    minutes = minutes.filter(m => m[1].every(p => p[column] !== undefined));
-    if (!minutes.length) return say(tr('No processes were noted for this moment.'));
-    const found = new Map();
-    for (const [, list] of minutes) for (const p of list) {
-      const [path, , , count, unit] = p; if (!wanted(unit)) continue;
-      const key = path + ' ' + unit, f = found.get(key) || { path, unit, value: 0, count: 0 };
-      f.value += p[column] / minutes.length / (id === 'cpu' ? cores : 1); f.count = Math.max(f.count, count); found.set(key, f);
+// The programs of a section as { day, list }, each with its means and highest
+// values; undefined while a file is on its way.
+const programs = asked_ => {
+  let sec = asked_;
+  const now = Date.now() / 1000, to = sec.from + sec.long, found = new Map();
+  const add = (path, unit, count, means, most) => {
+    const key = path + ' ' + unit, f = found.get(key) || { path, unit, count: 0, means: [0, 0, 0, 0], most: [0, 0, 0, 0] };
+    f.count = Math.max(f.count, count); means.forEach((x, n) => { f.means[n] += x; f.most[n] = Math.max(f.most[n], most[n]) }); found.set(key, f);
+  };
+  // In the ranges of seconds the looks of the feed, if the second lock is
+  // open and it was within the last hour; else the minute around it.
+  if (sec.long < 60 && sec.from > now - 3900) {
+    const looks = file(`/gate/live/programs?from=${sec.from}&to=${Math.ceil(sec.from + sec.long)}`, sec.from + sec.long > now - 20);
+    if (looks === undefined) return;
+    if (looks?.length) {
+      const whole = sum(looks, x => x[1]);
+      for (const [, seconds, list] of looks) for (const [path, cpu, mem, count, unit, swap, disk] of list) {
+        const all = [cpu, mem, swap, disk]; add(path, unit, count, all.map(x => x * seconds / whole), all);
+      }
+      return { day: false, measured: whole, list: [...found.values()] };
     }
-    const list = [...found.values()].sort((a, b) => b.value - a.value).slice(0, 30);
-    const said = x => id === 'cpu' ? fix(x, x < 10 ? 1 : 0) + ' %' : id === 'disk' ? rate(x) : ram(x);
-    const idle = list.filter(f => id === 'cpu' ? f.value < .05 : f.value < 1), top = list[0]?.value || 1;
-    const row = f => h('li', {}, h('span', {}, h('b', {}, document.createTextNode(f.path)), h('small', { class: 'dim' }, document.createTextNode([unitName(f.unit), f.count > 1 && `× ${f.count}`].filter(Boolean).join(' ')))), h('em', {}, said(f.value)), h('i', { css: { '--w': f.value / top * 100 + '%', '--c': f.unit ? colour(f.unit) : 'var(--gone)' } }));
-    const rows = l => h('ul', { class: 'procs' }, l.map(row));
-    const when_ = minutes.length > 1 ? tr`Processes, mean from ${clock(minutes[0][0])} to ${clock(minutes.at(-1)[0])}` : tr`Processes at ${clock(minutes[0][0])}`;
-    box.replaceChildren(head(when_),
-      list.length ? rows(list.filter(f => !idle.includes(f))) : h('p', { class: 'dim' }, tr('No processes were noted for this moment.')),
-      ...idle.length ? [h('details', { class: 'fold', open: idleOpen, on: { toggle: e => { idleOpen = e.target.open } } }, h('summary', {}, tr`${num(idle.length)} at ${said(0)}`), rows(idle))] : []);
-  });
-  return box;
+  }
+  if (sec.long < 60) sec = { from: sec.from - sec.from % 60, long: 60 };
+  if (sec.long < 86400 && sec.from >= now - 7 * 86400) {
+    const hours = [];
+    for (let t = sec.from - sec.from % 3600; t < to; t += 3600) hours.push(file(t + '.json', t + 3600 > now - 120));
+    if (hours.some(x => x === undefined)) return;
+    const minutes = hours.flatMap(x => x || []).filter(m => m[0] >= sec.from && m[0] < to);
+    for (const [, list] of minutes) for (const [path, cpu, mem, count, unit, swap = 0, disk = 0] of list) {
+      const all = [cpu, mem, swap, disk]; add(path, unit, count, all.map(x => x / minutes.length), all);
+    }
+    return { day: false, measured: sec.long, list: [...found.values()] };
+  }
+  const start = sec.from - sec.from % 86400, day = file(`day-${start}.json`, start + 86400 > now - 120);
+  if (day === undefined) return;
+  for (const [path, unit, count, sums, most] of day?.p || []) add(path, unit, count, sums.map(x => x / day.n), most);
+  return { day: true, list: [...found.values()] };
 };
 const middle = list => { const k = known(list); return k.length ? sum(k, x => x) / k.length : null };
 
@@ -556,6 +564,16 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const taken = all_of && (areas.length ? areas.at(-1).high.map((y, i) => areas.at(-1).some[i] ? y : null) : v.avg[id + '.used']);
   const free = i => all_of && taken?.[i] != null && all_of[i] != null ? Math.max(0, all_of[i] - taken[i]) : null;
   const single = shown.length === 1 && !areas.length && !overlay;
+  // The grey parts of a list; under "Total" the two halves of the server.
+  let parts = areas.filter(a => a.other && !a.dim).map(a => ({ other: a.other === 'host' || a.other === 'containers' ? a.other : a.other, title: a.title, line: a.line, col: a.col }));
+  if (!areas.length && mode === 'total' && ['cpu', 'mem', 'swap'].includes(id)) {
+    const inside = users(v, k, 'container'), server = v.avg[id === 'cpu' ? 'cpu' : id + '.used'];
+    if (inside.length && server) {
+      const boxes = server.map((x, i) => x == null ? null : sum(inside, y => y.line[i] || 0));
+      parts = [{ other: 'containers', title: tr('Containers'), line: boxes, col: 'var(--gone)' }, { other: 'host', title: tr('Host'), line: server.map((x, i) => x == null ? null : Math.max(0, x - boxes[i])), col: 'var(--gone2)' }];
+    }
+  }
+  const listable = areas.length > 0 || parts.length > 0;
   const now = h('b', {}), foot = h('p', { class: 'rfoot' }), values = [];
   const entry = (name, col) => { const value = h('em', {}); values.push(value); return h('span', {}, h('i', { css: { background: col } }), document.createTextNode(name), value) };
   const legend = !single && !areas.length && h('p', { class: 'legend' }, shown.map(l => entry(l[1], tone(l[2]))), areas.map(a => entry(a.title, a.col)), overlay && entry(overlay[1], 'var(--foam)'));
@@ -566,7 +584,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   const svg = s('svg', { class: 'rchart', role: 'img', 'aria-label': tr(title) });
   // On a narrow screen nothing floats over the chart: the list below is all.
   const tip = areas.length > 0 && !narrow.matches && h('div', { class: 'rtip', hidden: true });
-  const listed = areas.length > 0 && h('div', { class: 'rall', hidden: true });
+  const listed = listable && h('div', { class: 'rall', hidden: true });
   const why = h('button', { class: 'rfull', 'data-help': id, 'data-k': 'help:' + id, title: tr('What is this?'), 'aria-label': tr('What is this?'), 'aria-expanded': String(asked.has(id)) }, '?');
   const full = h('button', { class: 'rfull', 'data-big': id, 'data-k': 'big:' + id, title: tr('Enlarge'), 'aria-label': tr('Enlarge') }, '⛶');
   const box = h('div', { class: 'res' }, h('div', { class: 'rhead' }, h('h3', {}, tr(title)), note && h('small', {}, document.createTextNode(note)), why, full, now), ways.length > 1 && h('div', { class: 'chips' }, ways.map(([w, x]) => h('button', { 'data-way': w, 'data-k': 'way:' + w, 'aria-pressed': String(shownWay === w) }, x))), asked.has(id) && HELP[id] && h('p', { class: 'rhelp' }, [HELP[id], (mode === 'total' ? HELP_TOTAL : mode === 'host' ? HELP_HOST : HELP_SPLIT)[id]].filter(Boolean).map(x => tr(x)).join(' ')), legend, named, h('div', { class: 'rbox' }, svg, tip), listed, foot);
@@ -586,7 +604,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       const low = runs(a.low, i => a.some[i]);
       return runs(a.high, i => a.some[i]).map((p, k) => { const back = low[k].reverse(); return 'M' + at(p[0]) + smooth(p) + 'L' + at(back[0]) + smooth(back) + 'Z' }).join('');
     };
-    const mark = s('path', { class: 'cursor' }), pin = s('path', { class: 'pin' });
+    const mark = s('path', { class: 'cursor' }), pin = s('path', { class: 'pin' }), band = s('rect', { class: 'band', y: 14, height: H - 32 });
     const rest_of = all_of && area({ low: taken.map(y => y || 0), high: all_of, some: Array.from({ length: v.n }, (_, i) => free(i) !== null) });
     svg.setAttribute('viewBox', `0 0 ${w} ${H}`);
     const marks = work(v), happened = events(v), side = t => Math.max(4, Math.min(w - 4, X((t - v.start) / v.step)));
@@ -606,7 +624,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       ...($('peaks').value !== 'off' && (highs || (shown.length === 1 && v.max[shown[0][0]])) ? [s('path', { class: 'rpeak', d: path(highs || v.max[shown[0][0]]) }, s('title', {}, tr('Peaks')))] : []),
       ...shown.flatMap((l, at) => { const col = tone(l[2]); return [!areas.length && s('path', { d: under(v.avg[l[0]]), fill: col, opacity: shown.length > 2 ? .1 : .22 }), s('path', { d: path(v.avg[l[0]]), fill: 'none', stroke: col, 'stroke-width': 1.8, 'stroke-opacity': l[3] ? .15 : 1 })].filter(Boolean) }),
       ...(overlay ? [s('path', { d: path(overlay[0]), fill: 'none', stroke: 'var(--foam)', 'stroke-width': 2 })] : []),
-      pin, mark,
+      band, pin, mark,
       ...[.5, 1].map(f => s('text', { x: 0, y: Y(highest * f) - 4 }, unit(highest * f))),
       ...ticks.map(([t, text]) => { const x = X((t - v.start) / v.step); return s('text', { x, y: H - 3, 'text-anchor': x < 30 ? 'start' : x > w - 30 ? 'end' : 'middle' }, text) }));
     return i => {
@@ -616,6 +634,13 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       mark.setAttribute('d', i === null || (!mouse && kept_ === i) ? '' : `M${mouse && pointed === id && exact !== null ? exact : X(i)} 14V${H - 18}`);
       // The held moment keeps its mark while the pointer goes on.
       pin.setAttribute('d', kept_ === null ? '' : `M${X(kept_)} 14V${H - 18}`);
+      // The section of the list that is open, as wide as it is.
+      const shown_ = listable && held?.id === id ? heldAt(v) : null;
+      if (shown_ === null) band.setAttribute('width', 0);
+      else {
+        const left = Math.max(0, X(shown_ - .5)), right = Math.min(w, X(shown_ + .5));
+        band.setAttribute('x', left); band.setAttribute('width', Math.max(3, right - left));
+      }
       // Never a second box while a list is open: the two would lie over each other.
       if (tip) { tip.hidden = i === null || pointed !== id || held !== null; if (!tip.hidden) { tip.classList.toggle('left', i > v.n / 2); fill(tip, i); const top = highs?.[i]; if (!q && top !== null && top !== undefined) tip.firstChild.append(' · max. ' + unit(top)) } }
       if (listed) {
@@ -647,45 +672,55 @@ const chart = (v, [id, title, unit, lines, top], large) => {
         : `${tr('Average')} ${text(average)} · ${tr('peak')} ${text(Math.max(...peaks))}`;
     };
   };
-  // A moment, split: short in the box beside the pointer, in full in the list,
-  // whose moment stays. A tap on a name lists its processes; on the grey part
-  // the view changes to what it stands for.
+  // A moment: short in the box beside the pointer; in full in the list, whose
+  // section stays: every name with its programs below it. The grey parts
+  // change to the view they stand for.
   const fill = (into, i, all) => {
-    const grey = areas.filter(a => a.other && !a.dim).map(a => ({ name: a.other, title: a.title, value: a.line[i], col: a.col }));
-    const rows = [...split.filter(x => fits(x.name, mode)).map(x => ({ name: x.name, title: label(x.name, mode), value: x.line[i], col: colour(x.name) })), ...grey]
-      .filter(x => x.value !== null && x.value !== undefined && x.value > 0).sort((a, b) => b.value - a.value);
+    const sec = section(v, i), of = line => line?.[i] ?? null;
+    const grey = parts.map(a => ({ name: a.other, title: a.title, value: of(a.line), col: a.col }));
+    const rows = [...split.filter(x => fits(x.name, mode)).map(x => ({ name: x.name, title: label(x.name, mode), value: of(x.line), col: colour(x.name) })), ...grey]
+      .filter(x => x.value !== null && x.value > 0).sort((a, b) => b.value - a.value);
     // Of the RAM of the server the share of the sum.
-    const total = id === 'mem' ? v.avg['mem.all']?.[i] : null, added = sum(rows, x => x.value);
-    const pick_ = name => {
-      if (name === 'host') show = 'host'; else if (name === 'containers') show = 'container';
-      else opened = opened === name ? '' : name;
-      if (name === 'host' || name === 'containers') { keep('axiom-show', show); chosen = opened = ''; paint() } else point(cursor, true);
+    const total = id === 'mem' ? of(v.avg['mem.all']) : null, added = sum(rows, x => x.value), top = rows[0]?.value || 1;
+    const room = all_of ? of(all_of) : null, used = all_of ? of(taken) : null;
+    const spare = room !== null && used !== null ? Math.max(0, room - used) : null;
+    const notes = all && id in PROCS && (mode !== 'total') ? programs(sec) : null;
+    const per = id === 'cpu' ? near?.cores || 1 : 1, column = PROCS[id];
+    const boxed = mode === 'project' ? new Set([...users(v, 'cpu', 'container').map(x => x.name), ...Object.keys(near.projects || {})]) : null;
+    const belongs = name => name === 'kernel' ? u => u === '' : mode === 'project' ? u => boxed.has(u) && (near.projects[u] || u) === name : u => u === name;
+    // The programs of a name; what they do not add up to stands below them.
+    const below = x => {
+      const own_ = belongs(x.name), found = notes.list.filter(f => own_(f.unit)).map(f => ({ ...f, value: f.means[column] / per })).filter(f => f.value > 0).sort((a, b) => b.value - a.value);
+      const left = x.value - sum(found, f => f.value), most = found[0]?.value || 1;
+      const line = (name, small, value, share) => h('li', {}, h('span', {}, document.createTextNode(name), small && h('small', { class: 'dim' }, document.createTextNode(small))), h('em', {}, unit(value)), share !== null && h('i', { css: { '--w': share + '%', '--c': x.col } }));
+      return h('ul', { class: 'procs' }, found.map(f => line(f.path, [f.count > 1 && `× ${f.count}`, notes.day && tr`peak ${unit(f.most[column] / per)}`].filter(Boolean).join(' · '), f.value, f.value / most * 100)),
+        found.length > 0 && left > x.value * .05 && line(tr('Other processes'), '', left, null),
+        !found.length && h('li', { class: 'dim' }, tr('No programs were noted for this time.')));
     };
-    const li = x => {
+    const pick_ = name => { show = name === 'host' ? 'host' : 'container'; keep('axiom-show', show); chosen = ''; turned.clear(); paint() };
+    const li = (x, n) => {
       const inside = [h('i', x.col ? { css: { background: x.col } } : {}), h('span', {}, document.createTextNode(x.title)), h('em', {}, unit(x.value))];
-      const can = all && x.name !== 'Rest' && (x.name === 'host' || x.name === 'containers' || PROCS.includes(id));
-      return h('li', {}, can ? h('button', { 'data-k': `row:${id}:${x.name}`, 'aria-pressed': String(opened === x.name), on: { click: () => pick_(x.name) } }, inside) : inside);
+      if (!all) return h('li', {}, inside);
+      const view = x.name === 'host' || x.name === 'containers', has = !view && !x.plain && notes;
+      const open = !!has && (turned.has(x.name) ? n >= 5 : n < 5);
+      const tap = view ? () => pick_(x.name) : has ? () => { turned.has(x.name) ? turned.delete(x.name) : turned.add(x.name); point(cursor, true) } : null;
+      const bar = h('b', { css: { '--w': Math.max(0, x.value) / top * 100 + '%', '--c': x.col || 'var(--gone)' } });
+      return h('li', {}, tap ? h('button', { 'data-k': `row:${id}:${x.name}`, 'aria-expanded': has ? String(open) : null, on: { click: tap } }, inside, h('u', {}, view ? '›' : open ? '▾' : '▸')) : inside, bar, open && below(x));
     };
     const count = !all ? 15 : narrow.matches && !every ? 10 : rows.length, rest = rows.slice(count);
-    const head = h('b', {}, when(v, i) + ' · ' + unit(added) + (total ? ` (${percent(added / total * 100)})` : ''));
+    const span_ = sec.long >= 86400 ? date(sec.from) : sec.long < 60 ? new Date(sec.from * 1000).toLocaleTimeString('de-DE') : (sec.long >= 3600 ? date(sec.from) + ', ' : '') + clock(sec.from);
+    // Where the programs were measured over a longer time than the point, the
+    // list says so.
+    const about = sec.long >= 86400 ? tr('average of the day') : tr`average over ${sec.long === 60 ? tr`${1} min` : long(sec.long)}` + (notes && notes.measured > sec.long * 1.5 ? ' · ' + tr`programs over ${long(notes.measured)}` : '');
+    const head = h('b', {}, `${span_} · ${unit(added)}` + (total ? ` (${percent(added / total * 100)})` : ''), h('small', { class: 'dim' }, document.createTextNode(about)));
+    const step_ = (to, sign, text) => h('button', { class: 'rfull', 'data-k': `step:${id}:${sign}`, title: tr(text), 'aria-label': tr(text), disabled: to < v.start || to >= v.start + v.n * v.step, on: { click: () => { pointed = ''; hold({ id, t: to }) } } }, sign);
     into.replaceChildren(...[
-      all ? h('div', { class: 'rtop' }, head, h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
-      h('ul', {}, rows.slice(0, count).map(li), !all && rest.length > 0 && li({ name: 'Rest', title: tr`${rest.length} more`, value: sum(rest, x => x.value) }), free(i) !== null && li({ name: 'Rest', title: tr('Free'), value: free(i), col: 'color-mix(in srgb, var(--traffic) 30%, transparent)' })),
+      all ? h('div', { class: 'rtop' }, step_(sec.from - sec.long, '‹', 'Earlier'), head, step_(sec.from + sec.long, '›', 'Later'), h('button', { class: 'rfull', 'data-k': 'shut:' + id, title: tr('Close'), 'aria-label': tr('Close'), on: { click: () => { pointed = ''; hold(null) } } }, '✕')) : head,
+      h('ul', {}, rows.slice(0, count).map(li), !all && rest.length > 0 && li({ plain: true, name: 'Rest', title: tr`${rest.length} more`, value: sum(rest, x => x.value) }, count), spare !== null && li({ plain: true, name: 'free', title: tr('Free'), value: spare, col: 'color-mix(in srgb, var(--traffic) 30%, transparent)' }, 99)),
       all && !every && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
-      all && PROCS.includes(id) && mode !== 'total' && listed_procs(v, i, mode),
+      all && notes?.day && h('p', { class: 'dim' }, tr('Programs: the average and the highest value of the whole day (UTC).')),
+      all && id in PROCS && mode !== 'total' && notes === undefined && h('p', { class: 'dim' }, tr('One moment.')),
     ].filter(Boolean));
-  };
-  // The processes of the tapped name, in the view of the host else those of
-  // all its services.
-  const listed_procs = (v, i, mode) => {
-    if (!opened && mode !== 'host') return h('p', { class: 'dim' }, tr('Tap a name to see its processes.'));
-    const boxed = new Set([...users(v, 'cpu', 'container').map(x => x.name), ...Object.keys(near.projects || {})]);
-    const of = !opened ? unit => !boxed.has(unit)
-      : opened === 'kernel' ? unit => unit === ''
-      : mode === 'project' ? unit => boxed.has(unit) && (near.projects[unit] || unit) === opened
-      : unit => unit === opened;
-    const title = !opened ? '' : opened === 'kernel' ? tr('Kernel and short-lived') : label(opened, mode);
-    return procsAt(id, v.start + i * v.step, v.step, near?.cores || 1, of, title);
   };
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.
   let down = 0;
@@ -698,7 +733,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
     const i = Math.max(0, Math.min(v.n - 1, Math.round((exact - 4) / Math.max(1, w - 8) * (v.n - 1))));
     if (e.type === 'pointerdown') down = e.clientX;
     if (e.type === 'pointerdown') mouse = e.pointerType === 'mouse';
-    if (areas.length && e.type === 'pointermove' && e.pointerType !== 'mouse' && Math.abs(e.clientX - down) > 8) held = { id, t: v.start + i * v.step };
+    if (listable && e.type === 'pointermove' && e.pointerType !== 'mouse' && Math.abs(e.clientX - down) > 8) held = { id, t: v.start + i * v.step };
     if (e.type === 'pointermove' && e.pointerType === 'mouse' && held?.id === id && held.follow) held.t = v.start + i * v.step;
     if (e.type !== 'pointermove') return point(i, true);
     // A finger on the same point changes nothing; lists are slow to rebuild.
@@ -710,7 +745,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
   // holds the moment, another lets it follow again. A finger keeps the moment
   // and, on a wide screen, lets it go with a second tap on it.
   svg.addEventListener('click', e => {
-    if (!areas.length) return;
+    if (!listable) return;
     move(e);
     // A click holds the moment the list shows, not one a pixel beside it.
     const following = mouse && held?.id === id && held.follow;
@@ -800,7 +835,7 @@ const paint = () => {
   if (AX.ui.view() !== 'resources') return;
   document.documentElement.style.setProperty('--head-h', document.querySelector('header').offsetHeight + 'px');
   chips('resrange', RANGES.map(([k, t]) => [k, tr(t)]), span, choose);
-  chips('resshow', SHOW.map(([k, t]) => [k, tr(t)]), show, k => { show = k; keep('axiom-show', k); chosen = opened = '' });
+  chips('resshow', SHOW.map(([k, t]) => [k, tr(t)]), show, k => { show = k; keep('axiom-show', k); chosen = ''; turned.clear() });
   const list = periods(), go = i => { pick = Math.max(0, Math.min(list.length, i)); cursor = null; zoom = 1; paint() };
   const last = span === 'year' ? tr('The last 365 days') : tr('The last 30 days');
   if (WINDOWS[span]) pager(); else once('respick', JSON.stringify([list.map(x => x.name), pick, span]), () => list.length > 0 && [

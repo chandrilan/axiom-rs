@@ -4,14 +4,17 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.67.0 (2027-01-01)
+
 ### Before the update
 - Nothing to do.
 
 ### Changed
-- **Web:** above a split chart only the containers, projects or services of the view are named; "Host", "Containers" and the rest are in the list of a moment.
-- **Web:** "?" and the enlarge button stand level with the title, the RAM sum has its own line, "100 %" looks like a button, dates no longer break, states of system services are translated and AXIOM units are named as elsewhere.
-- **Web:** at "100 %" RAM and swap show what is free as a light area up to the top, and in the list of a moment.
+- **Web:** tap a moment and one list stands below the chart, for exactly the time of that point of the curve, marked as a stripe and named, with ‹ and › to step on: the containers, projects or services of the view, each with its programs and bars. Under "Total" it leads to Containers and Host.
+- **Web:** every process is noted, not only the busiest: each minute for seven days; in the ranges of seconds every few seconds for the last hour (behind the second lock); and what each program used a day, on average and at most, for good, so the list works for months too. `axiom-feed` looks every ten seconds, also while no page is open (about 0.1 % of one core).
+- **Web:** at "100 %" RAM and swap show what is free as a light area up to the top and in the list.
 - **Web:** an enlarged chart fits the screen.
+- **Web:** above a split chart only the containers, projects or services of the view are named. "?" and the enlarge button stand level with the title, the RAM sum has its own line, "100 %" looks like a button, dates no longer break, states of system services are translated and AXIOM units are named as elsewhere.
 
 ## 0.66.0 (2027-01-01)
 
