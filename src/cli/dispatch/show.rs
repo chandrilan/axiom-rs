@@ -31,12 +31,17 @@ pub(super) fn state(call: &Call<'_>, out: &mut dyn Write, err: &mut dyn Write) -
             }
         }
         ["watch", job] => match require_root(owner) {
-            Ok(()) => u8::from(!crate::watch::follow_job(
-                paths,
-                job,
-                out,
-                &std::thread::sleep,
-            )),
+            Ok(()) => {
+                let services = ops::services(paths, owner, debug, clock).ok();
+                let scrub = || match (&services, *job) {
+                    (Some(services), "storage-scrub") => {
+                        crate::pi::scrub::how_far(services.runner.as_ref())
+                    }
+                    _ => Vec::new(),
+                };
+                let found = crate::watch::follow_job(paths, job, out, &std::thread::sleep, &scrub);
+                u8::from(!found)
+            }
             Err(error) => fail(err, &error),
         },
         ["watch"] => match require_root(owner) {

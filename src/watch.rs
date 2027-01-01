@@ -119,10 +119,19 @@ fn readable(text: &str) -> String {
         .collect()
 }
 
+/// So many seconds between two questions for how far a job is.
+const HOW_FAR: u64 = 30;
+
 /// `axiom watch JOB`: the output of that job until it ends.
 /// `false`: there is no output of such a job.
 #[must_use]
-pub fn follow_job(paths: &Paths, job: &str, out: &mut dyn Write, pause: &dyn Fn(Duration)) -> bool {
+pub fn follow_job(
+    paths: &Paths,
+    job: &str,
+    out: &mut dyn Write,
+    pause: &dyn Fn(Duration),
+    how_far: &dyn Fn() -> Vec<String>,
+) -> bool {
     let file = crate::output::dir(paths).join(job);
     if !crate::scripts::valid_name(job) || !file.is_file() {
         let _ = writeln!(
@@ -135,9 +144,22 @@ pub fn follow_job(paths: &Paths, job: &str, out: &mut dyn Write, pause: &dyn Fn(
         let _ = writeln!(out, "\"{job}\" runs{}.", usual(paths, job));
     }
     let mut at = 0;
-    loop {
+    let mut said = Vec::new();
+    for round in 0_u64.. {
         let still = at_work(paths, job).is_some();
         let _ = out.write_all(readable(&newer(&file, &mut at)).as_bytes());
+        // V-761: what the long calls say about themselves, looked at rarely.
+        if still && round % HOW_FAR == 0 {
+            let mut lines =
+                crate::progress::status_lines(paths, jiff::Timestamp::now().as_second());
+            lines.extend(how_far());
+            if lines != said {
+                for line in &lines {
+                    let _ = writeln!(out, "{line}");
+                }
+                said = lines;
+            }
+        }
         let _ = out.flush();
         if !still {
             break;
@@ -223,14 +245,24 @@ mod tests {
         assert!(text.contains("At work: web-space"), "{text}");
         assert!(!text.contains("backup") && !text.contains("Nothing runs"));
         let mut out = Vec::new();
-        assert!(follow_job(paths, "web-space", &mut out, &|_| {
-            bench.write(
-                "run/axiom/output/web-space",
-                "#run 40 42 r\n#step 41 walk\nhello\nbye\n#end 50 0\n",
-            );
-        }));
+        assert!(follow_job(
+            paths,
+            "web-space",
+            &mut out,
+            &|_| {
+                bench.write(
+                    "run/axiom/output/web-space",
+                    "#run 40 42 r\n#step 41 walk\nhello\nbye\n#end 50 0\n",
+                );
+            },
+            &|| vec!["half done".to_owned()]
+        ));
         let text = String::from_utf8_lossy(&out);
-        assert!(text.contains("== walk\nhello\nbye\n"), "{text}");
+        assert!(text.contains("== walk\nhello\n"), "{text}");
+        assert!(
+            text.contains("half done\n") && text.contains("bye\n"),
+            "{text}"
+        );
     }
 
     #[test]

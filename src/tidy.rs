@@ -98,7 +98,12 @@ impl Tidy<'_> {
         };
         let mut lines = Vec::new();
         let mut measured = 0;
-        for folder in &named {
+        for (number, folder) in named.iter().enumerate() {
+            (self.say)(&format!(
+                "storage tidy: measuring {folder} ({} of {}).",
+                number + 1,
+                named.len()
+            ));
             let Some(before) = self.measure(folder)? else {
                 continue;
             };

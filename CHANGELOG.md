@@ -10,7 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### New
 - The log of a container can show the last hour or 24 hours, and "Copy" takes what is shown (V-759).
 - "Copy" on the output of a job (V-760).
-- "axiom watch" says how long a job took last time; the space measurement says which of its three parts it is in (V-761).
+- "axiom watch" says how long a job took last time; the space measurement says which of its three parts it is in, defrag and tidy count their folders, and "axiom watch JOB" shows how far Borg and the Pi's scrub are (V-761).
 - **Command:** `axiom watch` names every job at work, also one that runs beside maintenance, and `axiom watch JOB` follows its output. (V-756)
 
 ### Changed

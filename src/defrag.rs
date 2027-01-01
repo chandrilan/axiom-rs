@@ -80,7 +80,8 @@ impl Defrag<'_> {
                     continue;
                 }
             };
-            for folder in folders {
+            let all = folders.len();
+            for (number, folder) in folders.into_iter().enumerate() {
                 let shown = folder.display().to_string();
                 if done.contains(&shown) {
                     continue;
@@ -112,7 +113,10 @@ impl Defrag<'_> {
                     let _ = fsutil::write_atomic(&skipped, left.as_bytes(), 0o600);
                     continue;
                 }
-                (self.say)(&format!("storage defrag: {shown}"));
+                (self.say)(&format!(
+                    "storage defrag: {shown} ({} of {all})",
+                    number + 1
+                ));
                 let mut command = Command::new("ionice", &args, HUNG);
                 command.kill_after = Duration::from_mins(1);
                 match self.runner.run(&command) {

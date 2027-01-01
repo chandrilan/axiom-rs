@@ -39,6 +39,33 @@ const COUNTERS: [&str; 7] = [
     "unverified_errors",
 ];
 
+/// V-761: how far the scrub of each Btrfs that runs now is, in the words
+/// of `btrfs scrub status`.
+#[must_use]
+pub fn how_far(runner: &dyn crate::exec::Runner) -> Vec<String> {
+    let mut lines = Vec::new();
+    for fs in crate::btrfs::file_systems(runner, None).unwrap_or_default() {
+        let command = Command::new(
+            "btrfs",
+            &["scrub", "status", &fs.mount],
+            std::time::Duration::from_secs(20),
+        );
+        let Ok(out) = runner.run(&command) else {
+            continue;
+        };
+        if !out.success() || !out.stdout.contains("running") {
+            continue;
+        }
+        for line in out.stdout.lines() {
+            let line = line.trim();
+            if line.starts_with("Time left:") || line.starts_with("Bytes scrubbed:") {
+                lines.push(format!("{}: {line}", fs.mount));
+            }
+        }
+    }
+    lines
+}
+
 /// The numbers of `btrfs scrub status -R`.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Status {
