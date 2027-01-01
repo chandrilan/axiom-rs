@@ -461,7 +461,6 @@ pub struct Feed {
     land_at: Option<SystemTime>,
     round: u32,
     seconds: super::seconds::Seconds,
-    logs: super::logs::Logs,
     programs: super::procs::Sampler,
 }
 
@@ -481,7 +480,6 @@ impl Feed {
             land_at: None,
             round: 0,
             seconds: super::seconds::Seconds::default(),
-            logs: super::logs::Logs::default(),
             programs: super::procs::Sampler::default(),
         }
     }
@@ -518,7 +516,6 @@ impl Feed {
             }
         }
         self.round = self.round.wrapping_add(1);
-        self.logs.round(env)?;
         let news = self.tail.read(env, &self.sources);
         // The list is kept here and written only for an open page (V-574).
         let watched = super::looked(env.paths, env.now);
@@ -583,6 +580,32 @@ impl Feed {
     }
 }
 
+/// What is done with the surroundings of one moment.
+type Work<'a> = &'a mut dyn FnMut(&Env<'_>);
+
+/// The logs of containers, beside the rest (V-774): a slow `docker logs` must
+/// not hold up the values of the seconds.
+fn follow_logs(env: &dyn Fn(Work<'_>)) {
+    let mut logs = super::logs::Logs::default();
+    let mut said = String::new();
+    while crate::signals::pending().is_none() {
+        env(&mut |env| tell(&mut said, logs.round(env)));
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
+/// Says a problem once, not every second.
+fn tell(said: &mut String, done: Result<()>) {
+    let problem = done.map_err(|e| e.message().to_owned()).err();
+    let problem = problem.unwrap_or_default();
+    if problem != *said {
+        if !problem.is_empty() {
+            eprintln!("axiom web feed: {problem}");
+        }
+        *said = problem;
+    }
+}
+
 /// Runs until the service ends.
 ///
 /// # Errors
@@ -605,39 +628,34 @@ pub fn run(
     let mut feed = Feed::new(now());
     let mut settings = Settings::default();
     let mut said = String::new();
-    while crate::signals::pending().is_none() {
-        if feed.round.is_multiple_of(RELOAD)
-            && let Ok(read) = super::settings_of(paths)
-        {
-            settings = read;
-        }
-        let env = Env {
+    let plain = Settings::default();
+    let env = |settings: &Settings, work: Work<'_>| {
+        work(&Env {
             paths,
             runner,
             logger,
             history: None,
-            settings: &settings,
+            settings,
             hostname: "",
             now: now(),
             zone,
             fetch: &super::fetch,
-        };
-        let problem = feed
-            .round(&env)
-            .map_err(|e| e.message().to_owned())
-            .err()
-            .unwrap_or_default();
-        // Once, not every second.
-        if problem != said {
-            if !problem.is_empty() {
-                eprintln!("axiom web feed: {problem}");
+        });
+    };
+    std::thread::scope(|scope| {
+        scope.spawn(|| follow_logs(&|work| env(&plain, work)));
+        while crate::signals::pending().is_none() {
+            if feed.round.is_multiple_of(RELOAD)
+                && let Ok(read) = super::settings_of(paths)
+            {
+                settings = read;
             }
-            said = problem;
+            env(&settings, &mut |env| tell(&mut said, feed.round(env)));
+            std::thread::sleep(Duration::from_secs(1));
         }
-        std::thread::sleep(Duration::from_secs(1));
-    }
-    // systemd stopped it: no failure, which the monitor would report.
-    std::process::exit(0)
+        // systemd stopped it: no failure, which the monitor would report.
+        std::process::exit(0)
+    })
 }
 
 #[cfg(test)]

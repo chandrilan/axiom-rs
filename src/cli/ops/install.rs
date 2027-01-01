@@ -148,6 +148,9 @@ pub(in crate::cli) fn check(services: &Services, paths: &Paths, out: &mut dyn Wr
         ) {
             services.logger.warn(&warning);
         }
+        if let Some(warning) = crate::units::cockpit_warning(paths, crate::web::enabled(paths)) {
+            services.logger.warn(&warning);
+        }
         if let Some(warning) = crate::units::second_updater(&runner, paths) {
             services.logger.warn(&warning);
         }

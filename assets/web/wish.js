@@ -17,6 +17,12 @@ const button = (label, what, more, sure) => {
   b.addEventListener('click', () => { if (!sure || confirm(tr(sure))) ask(what, more) });
   return b;
 };
+// What was asked for here and failed within the last hour (V-773), on every page.
+const DID = { start: 'Start', stop: 'Stop', restart: 'Restart', job: 'Run now', backup: 'Back up now', reboot: 'Restart now', unban: 'Unblock', unblock: 'Unblock', ncreset: 'Unblock' };
+AX.on('*', D => {
+  const list = D.failed || []; $('invain').hidden = !list.length;
+  put('invainlist', ...list.map(([at, what, key, why]) => h('li', {}, h('span', {}, h('b', {}, document.createTextNode((what === 'reboot' && key ? key === 'off' ? [tr('Cancel the planned restart')] : [tr('Restart at'), key] : [tr(DID[what] || 'Alerts'), key]).filter(Boolean).join(' '))), h('small', {}, document.createTextNode(why))), h('small', { class: 'new' }, tr`failed at ${clock(at)}`))));
+});
 AX.on('*', D => {
   $('alerts').hidden = !D.gate || AX.ui.view() !== 'live';
   if (!D.gate) return;

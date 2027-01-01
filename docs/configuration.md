@@ -392,13 +392,13 @@ home = ["/opt/docker/caddy/conf/own_ip.list"]  # also at home: addresses, networ
 "blog" = "wordpress-alpha"
 ```
 
-After switching it on: `sudo axiom setup --enable-timers`. An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. Requests to `host` itself are counted as the service `cockpit`; the page "Traffic" leaves them out until switched on. What counts as home comes from the networks of the interfaces, also with public IPv6 addresses; what reaches the proxy with the changing IPv4 address of the router needs `home`. The networks of Docker are the server itself. The map needs no configuration: a project in the network of another project uses it.
+After switching it on or off: `sudo axiom setup --enable-timers` (off: it stops and removes the units of the cockpit). An access log called `NAME-access.log` belongs to the project or container `NAME`; what is not found keeps the name of the log. Requests to `host` itself are counted as the service `cockpit`; the page "Traffic" leaves them out until switched on. What counts as home comes from the networks of the interfaces, also with public IPv6 addresses; what reaches the proxy with the changing IPv4 address of the router needs `home`. The networks of Docker are the server itself. The map needs no configuration: a project in the network of another project uses it.
 
 ### Security
 
 "Security" also names the city of an address, read from `/var/lib/crowdsec/data/GeoLite2-City.mmdb` where CrowdSec is installed on the host; without the file only the country shows.
 
-A block can be lifted on the page: of CrowdSec (`cscli decisions delete --ip`) and of a running Authelia 4.39 or newer (`authelia storage bans`). Like every action it wants an unlock within the last hour and is noted in the history.
+A block can be lifted on the page: of CrowdSec (`cscli decisions delete --ip`) and of a running Authelia 4.39 or newer (`authelia storage bans`). Like every action it wants an unlock within the last hour and is noted in the history; one that fails sends a message with the reason and stands on the page for an hour.
 
 The page reads what is there already: `cscli decisions list` (without the list of the community), the bans of Authelia, the journal of `sshd` and of the second lock (`journalctl`, every five minutes), and the commands by hand from the history. Names that strangers tried over SSH are never kept, because people type passwords there; addresses of strangers are shortened after 90 days.
 

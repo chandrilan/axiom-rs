@@ -790,6 +790,17 @@ fn the_page_for_the_browser() {
         jiff::Timestamp::now().as_second().div_euclid(60) * 60
     });
     let b = Bench::new();
+    // The second lock is in use (V-775).
+    b.write(
+        super::gate::secret_file(&b.paths)
+            .strip_prefix(b.paths.root())
+            .unwrap()
+            .to_str()
+            .unwrap(),
+        "",
+    );
+    // Somebody has a page open, or it would be made every ten minutes only.
+    b.write("run/axiom-gate/look", "");
     b.route(PS, &json_fixture("srv", "docker-ps-a-format-json.txt"));
     b.route(
         "df -P -B1 -- /",
@@ -870,6 +881,11 @@ fn the_page_for_the_browser() {
             ],
         );
     }
+    // V-773: an action that failed.
+    let wish = [("what", "restart"), ("key", "blog"), ("by", "anna")];
+    let mut wish = wish.map(|(k, v)| (k, json!(v))).to_vec();
+    wish.push(("why", json!("port 8080 is in use")));
+    note(now - 600, "action", &wish);
     // A mirror of two disks, so that the page has one to show.
     b.route(
         "findmnt -J -l -t btrfs -o TARGET,UUID",
@@ -944,6 +960,11 @@ fn the_page_for_the_browser() {
         .find(|d| d["container"] == "postgres");
     assert_eq!(work.unwrap()["rate"], 40.0);
     assert_eq!(data["unused"], idle);
+    assert_eq!(data["gate"], true);
+    assert_eq!(
+        data["failed"],
+        json!([[now - 600, "restart", "blog", "port 8080 is in use"]])
+    );
     assert_eq!(
         (&data["raid"][0]["id"], &data["raid"][0]["state"]),
         (&json!("data"), &json!("UU"))

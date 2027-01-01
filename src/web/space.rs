@@ -306,7 +306,8 @@ fn areas(claims: &[Claim]) -> Vec<Area> {
 
 /// One walk over one file system.
 struct Walk<'a> {
-    device: u64,
+    /// Also into the subvolumes of this Btrfs.
+    btrfs: bool,
     /// Other file systems, and folders mounted a second time.
     closed: &'a HashSet<PathBuf>,
     wanted: &'a HashSet<PathBuf>,
@@ -314,29 +315,33 @@ struct Walk<'a> {
     open: &'a dyn Fn(&Path) -> bool,
     sizes: BTreeMap<PathBuf, u64>,
     /// Files with several names count once.
-    links: HashSet<u64>,
+    links: HashSet<(u64, u64)>,
 }
+
+/// The inode of the top of every subvolume of a Btrfs.
+const SUBVOLUME: u64 = 256;
 
 impl Walk<'_> {
     /// Adds up a folder; what vanishes or cannot be read counts nothing.
-    fn folder(&mut self, path: &Path, own: u64) -> Result<u64> {
+    fn folder(&mut self, path: &Path, top: &fs::Metadata) -> Result<u64> {
         if crate::signals::stopping().is_some() {
             return Err(Error::failure("The measurement was stopped."));
         }
-        let mut sum = own;
+        let mut sum = top.blocks() * 512;
         for entry in fs::read_dir(path).into_iter().flatten().flatten() {
             // Never follows a link.
             let Ok(meta) = entry.metadata() else {
                 continue;
             };
-            let bytes = meta.blocks() * 512;
             if meta.is_dir() {
                 let below = entry.path();
-                if meta.dev() == self.device && !self.closed.contains(&below) {
-                    sum += self.folder(&below, bytes)?;
+                // V-777: every subvolume has a device number of its own.
+                let same = meta.dev() == top.dev() || (self.btrfs && meta.ino() == SUBVOLUME);
+                if same && !self.closed.contains(&below) {
+                    sum += self.folder(&below, &meta)?;
                 }
-            } else if meta.nlink() < 2 || self.links.insert(meta.ino()) {
-                sum += bytes;
+            } else if meta.nlink() < 2 || self.links.insert((meta.dev(), meta.ino())) {
+                sum += meta.blocks() * 512;
             }
         }
         if self.wanted.contains(path) || (sum >= LISTED && (self.open)(path)) {
@@ -346,14 +351,110 @@ impl Walk<'_> {
     }
 }
 
-/// The places where something is mounted.
-fn mounted(root: &Path) -> HashSet<PathBuf> {
+/// Something that is mounted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Mount {
+    /// What of its file system is shown, and where.
+    part: PathBuf,
+    at: PathBuf,
+    /// The device, if it is a Btrfs.
+    btrfs: Option<String>,
+}
+
+fn mounted(root: &Path) -> Vec<Mount> {
+    let plain = |p: &str| PathBuf::from(p.replace("\\040", " "));
     fs::read_to_string(root.join("proc/self/mountinfo"))
         .unwrap_or_default()
         .lines()
-        .filter_map(|line| line.split(' ').nth(4))
-        .map(|p| under(root, Path::new(&p.replace("\\040", " "))))
+        .filter_map(|line| {
+            let (place, system) = line.split_once(" - ")?;
+            let mut place = place.split(' ').skip(3);
+            let mut system = system.split(' ');
+            Some(Mount {
+                part: plain(place.next()?),
+                at: plain(place.next()?),
+                btrfs: (system.next()? == "btrfs").then(|| system.next().map(str::to_owned))?,
+            })
+        })
         .collect()
+}
+
+/// V-777: the mounts that show a part of the Btrfs at `disk` that is seen
+/// nowhere else, such as `/home` as `@home`.
+fn parts<'a>(mounts: &'a [Mount], disk: &Mount) -> Vec<&'a Mount> {
+    let mut seen = vec![&disk.part];
+    let mut found: Vec<&Mount> = mounts
+        .iter()
+        .filter(|m| m.btrfs.is_some() && m.btrfs == disk.btrfs && m.at.starts_with(&disk.at))
+        .collect();
+    // An outer part comes before what lies in it.
+    found.sort_by_key(|m| (m.part.components().count(), m.at.components().count()));
+    found.retain(|m| {
+        let new = !disk.part.starts_with(&m.part) && !seen.iter().any(|s| m.part.starts_with(s));
+        if new {
+            seen.push(&m.part);
+        }
+        new
+    });
+    found
+}
+
+/// The places where the snapshots among the subvolumes at `mount` are seen.
+fn snapshots(env: &Env<'_>, mount: &Mount) -> Result<Vec<PathBuf>> {
+    let at = mount.at.display().to_string();
+    let args = ["subvolume", "list", "-a", "-s", &at];
+    let out = env
+        .runner
+        .run(&Command::new("btrfs", &args, Duration::from_mins(5)))?;
+    if !out.success() || out.is_truncated() {
+        return Err(Error::failure(format!(
+            "btrfs does not name the snapshots of {at}"
+        )));
+    }
+    let part = mount.part.strip_prefix("/").unwrap_or(&mount.part);
+    Ok(crate::btrfsuse::paths_of(&out.stdout)
+        .iter()
+        .filter_map(|p| Some(mount.at.join(p.strip_prefix(part).ok()?)))
+        .collect())
+}
+
+/// Opens what belongs to the Btrfs at `disk` and closes its snapshots.
+/// Whether the walk may go into subvolumes: not where the snapshots are
+/// unknown, which would count everything once more for each of them.
+fn open_btrfs(env: &Env<'_>, mounts: &[Mount], disk: &Path, closed: &mut HashSet<PathBuf>) -> bool {
+    let root = env.paths.root();
+    // The newest mount at a place hides the ones before.
+    let Some(top) = mounts
+        .iter()
+        .rev()
+        .find(|m| m.at == disk)
+        .filter(|m| m.btrfs.is_some())
+    else {
+        return false;
+    };
+    let parts = parts(mounts, top);
+    let mut kept = Vec::new();
+    for mount in std::iter::once(top).chain(parts.iter().copied()) {
+        match snapshots(env, mount) {
+            Ok(found) => kept.extend(found),
+            Err(error) => {
+                env.logger.warn(&format!(
+                    "{}; its subvolumes are left out of the space of the services.",
+                    error.message()
+                ));
+                return false;
+            }
+        }
+    }
+    for part in parts {
+        // Not a snapshot, and not a place that something else hides.
+        let newest = mounts.iter().rev().find(|m| m.at == part.at) == Some(part);
+        if newest && !kept.contains(&part.at) && !crate::btrfsuse::old(&part.part) {
+            closed.remove(&under(root, &part.at));
+        }
+    }
+    closed.extend(kept.iter().map(|p| under(root, p)));
+    true
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -456,8 +557,9 @@ fn walk(
     let data = env.paths.data_mount().map(|m| shown(root, &m));
     mounts.extend(data.map(|m| ("data", m)));
     mounts.push(("backup", shown(root, &env.paths.backup_mount())));
-    let mut closed = mounted(root);
-    closed.extend(mounts.iter().map(|(_, m)| under(root, m)));
+    let places = mounted(root);
+    let taken: HashSet<PathBuf> = places.iter().map(|m| under(root, &m.at)).collect();
+    let tops: Vec<PathBuf> = mounts.iter().map(|(_, m)| under(root, m)).collect();
     // With the folders above, which lead to them on the page.
     let wanted = areas
         .iter()
@@ -475,16 +577,19 @@ fn walk(
         let Ok(meta) = fs::metadata(&top) else {
             continue;
         };
+        let mut closed = taken.clone();
+        let btrfs = open_btrfs(env, &places, &mount, &mut closed);
+        closed.extend(tops.iter().cloned());
         let named = |path: &Path| opened(open, id, &shown(root, path));
         let mut walk = Walk {
             open: &named,
-            device: meta.dev(),
+            btrfs,
             closed: &closed,
             wanted: &wanted,
             sizes: BTreeMap::new(),
             links: HashSet::new(),
         };
-        walk.folder(&top, meta.blocks() * 512)?;
+        walk.folder(&top, &meta)?;
         let seen: BTreeMap<PathBuf, u64> = walk
             .sizes
             .into_iter()
@@ -1272,6 +1377,74 @@ mod tests {
             &store,
         )?;
         Ok(read(&store))
+    }
+
+    #[test]
+    fn the_subvolumes_of_a_disk_belong_to_it_and_its_snapshots_do_not() {
+        // V-777.
+        let b = Bench::new();
+        b.write(
+            "proc/self/mountinfo",
+            "1 0 0:31 /@ / rw - btrfs /dev/sda2 rw,subvol=/@\n\
+             2 1 0:31 /@home /home rw - btrfs /dev/sda2 rw,subvol=/@home\n\
+             3 1 0:31 /@/srv/x /opt/y rw shared:1 - btrfs /dev/sda2 rw\n\
+             4 1 0:31 / /mnt/top rw - btrfs /dev/sda2 rw\n\
+             5 1 0:31 /@home/anna /srv/a\\040b rw - btrfs /dev/sda2 rw\n\
+             6 1 0:44 / /mnt/data rw - btrfs /dev/sdb rw\n\
+             7 1 0:31 /@snap /snap rw - btrfs /dev/sda2 rw\n\
+             8 1 0:5 / /proc rw - proc proc rw\n",
+        );
+        let list = "ID 9 gen 1 cgen 1 top level 5 otime 2027-01-01 03:00:00 path <FS_TREE>/@snap\n\
+                    ID 8 gen 1 cgen 1 top level 5 otime 2027-01-01 03:00:00 path <FS_TREE>/@/srv/old\n";
+        for at in ["/", "/home", "/snap"] {
+            b.route(&format!("btrfs subvolume list -a -s {at}"), list);
+        }
+        let mounts = mounted(b.paths.root());
+        let names: Vec<_> = parts(&mounts, &mounts[0])
+            .iter()
+            .map(|m| m.at.display().to_string())
+            .collect();
+        // Not what is seen twice: a folder of `/`, the whole file system, and
+        // a folder of `/home`.
+        assert_eq!(names, ["/home", "/snap"]);
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = super::super::Settings::default();
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now: 0,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        let root = b.paths.root();
+        let all = || -> HashSet<PathBuf> { mounts.iter().map(|m| under(root, &m.at)).collect() };
+        let mut closed = all();
+        assert!(open_btrfs(&env, &mounts, Path::new("/"), &mut closed));
+        let shut = |p: &str| closed.contains(&under(root, Path::new(p)));
+        assert!(!shut("/home"));
+        for place in [
+            "/snap",
+            "/srv/old",
+            "/srv/a b",
+            "/mnt/data",
+            "/mnt/top",
+            "/opt/y",
+        ] {
+            assert!(shut(place), "{place}");
+        }
+        // Unknown snapshots: no subvolume at all.
+        let mut closed = all();
+        assert!(!open_btrfs(
+            &env,
+            &mounts,
+            Path::new("/mnt/data"),
+            &mut closed
+        ));
+        assert_eq!(closed, all());
     }
 
     #[test]

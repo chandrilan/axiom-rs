@@ -78,11 +78,17 @@ impl Drop for Top<'_> {
 }
 
 /// The paths of `btrfs subvolume list`, inside the file system.
-fn paths_of(list: &str) -> Vec<PathBuf> {
+pub(crate) fn paths_of(list: &str) -> Vec<PathBuf> {
     list.lines()
         .filter_map(|line| line.split_once(" path "))
         .map(|(_, path)| PathBuf::from(path.strip_prefix("<FS_TREE>/").unwrap_or(path)))
         .collect()
+}
+
+/// Whether it lies in a folder that keeps old states.
+pub(crate) fn old(path: &Path) -> bool {
+    path.components()
+        .any(|c| KEPT.iter().any(|k| c.as_os_str() == *k))
 }
 
 /// The sum of exclusive and shared bytes of every line of `du -s --raw`: the

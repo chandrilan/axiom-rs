@@ -1,9 +1,10 @@
 'use strict';
 // Opens a view and says what is wrong with it in the attribute `data-probe` of
 // its own page: in the width of a phone and in German how it looks (V-733),
-// with `press=WIDTH` what its buttons do (V-736).
+// with `press=WIDTH` what its buttons do (V-736), with `back=open|closed` what
+// looking back shows with the second lock in that state (V-775).
 (() => {
-  const asked = new URLSearchParams(location.search), view = asked.get('view'), press = +asked.get('press');
+  const asked = new URLSearchParams(location.search), view = asked.get('view'), press = +asked.get('press'), back = asked.get('back');
   localStorage.clear();
   localStorage.setItem('axiom-lang', 'de');
   const frame = document.createElement('iframe');
@@ -20,6 +21,9 @@
     win.Element.prototype.requestFullscreen = () => Promise.resolve();
     if (win.navigator.clipboard) win.navigator.clipboard.writeText = () => Promise.resolve();
     win.confirm = () => false;
+    // The points of the databases never rest on the map; without a graphics
+    // card its pictures would take minutes, so there are two a second.
+    if (view === 'live') win.requestAnimationFrame = draw => win.setTimeout(() => draw(win.performance.now()), 500);
     const key = b => b.dataset.k || b.id || `${b.closest('[id]')?.id}:${b.textContent}`;
     const can = b => !b.disabled && b.checkVisibility() && !seen.has(key(b));
     let closing = 0;
@@ -45,6 +49,12 @@
     // On a busy machine the charts can take longer than that.
     for (let i = 0; view === 'resources' && i < 30 && !doc.querySelector('#rescharts .res'); i++) await wait(100);
     if (press) await clicks(doc, bad);
+    else if (back) {
+      doc.querySelector('[data-k="respick-back"]').click();
+      await wait(2000);
+      const drawn = doc.querySelectorAll('#rescharts .res').length, text = doc.querySelector('#rescharts').textContent;
+      if (back === 'open' ? !drawn : drawn || text.length < 20) bad.push(`looked back with the lock ${back}: ${drawn} charts, "${text.slice(0, 80)}"`);
+    }
     else if (view === 'resources') {
       doc.querySelector('#rescharts [data-every]')?.click();
       for (let i = 0; i < 60; i++) {

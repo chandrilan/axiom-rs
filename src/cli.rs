@@ -75,7 +75,12 @@ pub fn run(
     };
     let mut told = crate::notify::reports_received() > received_before;
     let scheduled = std::env::var_os("AXIOM_TICK_JOB");
+    let in_vain = |seen: &[u8]| {
+        let told = crate::notify::reports_made() > alerts_before;
+        ops::cockpit_failure(paths, owner, clock, code, seen, told);
+    };
     if code == crate::error::BUSY {
+        in_vain(&tee.seen);
         // V-310: the run that holds the lock does the work. No result, no
         // alert; the last result of the job stays.
         if owner == OwnerCheck::Root
@@ -117,6 +122,7 @@ pub fn run(
             );
         }
     }
+    in_vain(&tee.seen);
     if owner == OwnerCheck::Root && !args.iter().any(|a| a == "--dry-run") {
         // A run by hand of what leaves its note also closes it.
         if scheduled.is_none()

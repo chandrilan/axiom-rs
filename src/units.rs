@@ -36,6 +36,16 @@ pub fn timers(roles: Roles, web: bool) -> Vec<&'static str> {
     timers
 }
 
+/// Every unit of the cockpit, in the order they are stopped.
+const COCKPIT: [&str; 6] = [
+    "axiom-look.path",
+    "axiom-look.service",
+    "axiom-gate.socket",
+    "axiom-gate.service",
+    "axiom-feed.service",
+    "axiom-count.service",
+];
+
 const MOUNT_UNIT: &str = "axiom-mount.service";
 
 /// Whether a machine with `roles` can have a Btrfs mirror (V-529): the Pi has
@@ -347,6 +357,29 @@ pub fn missing(paths: &Paths, roles: Roles, web: bool) -> Vec<&'static str> {
         .collect()
 }
 
+/// V-776: what is left of a cockpit that is switched off.
+fn left_over(paths: &Paths, web: bool) -> Vec<&'static str> {
+    let dir = directory(paths);
+    COCKPIT
+        .into_iter()
+        .filter(|name| !web && dir.join(name).exists())
+        // A file that cannot be read says nothing about the cockpit.
+        .filter(|_| crate::web::settings_of(paths).is_ok())
+        .collect()
+}
+
+/// A warning if the cockpit is switched off and its units are still there.
+#[must_use]
+pub fn cockpit_warning(paths: &Paths, web: bool) -> Option<String> {
+    let left = left_over(paths, web);
+    (!left.is_empty()).then(|| {
+        format!(
+            "The web cockpit is switched off ([web] enabled in config.toml), but its units are still there: {}. 'sudo axiom setup --enable-timers' stops and removes them.",
+            left.join(", ")
+        )
+    })
+}
+
 /// A warning for every timer that is not enabled (V-047): no run at all.
 #[must_use]
 pub fn timer_warnings(runner: &dyn Runner, roles: Roles, web: bool) -> Vec<String> {
@@ -478,6 +511,16 @@ pub fn enable(
             if dir.join(name).exists() {
                 fs::remove_file(dir.join(name))?;
             }
+            logger.info(&format!("{}: removed.", dir.join(name).display()));
+        }
+    }
+    let left = left_over(paths, web);
+    if !left.is_empty() {
+        let mut args = vec!["disable", "--now"];
+        args.extend(&left);
+        step(&args)?;
+        for name in left {
+            fs::remove_file(dir.join(name))?;
             logger.info(&format!("{}: removed.", dir.join(name).display()));
         }
     }
@@ -700,6 +743,38 @@ mod tests {
         for name in OLD {
             assert!(!directory(&b.paths).join(name).exists());
         }
+    }
+
+    #[test]
+    fn a_cockpit_that_is_switched_off_is_named_stopped_and_removed() {
+        // V-776.
+        let b = Bench::new();
+        write(&b.paths, &b.logger, Roles::ALL, true).unwrap();
+        assert_eq!(cockpit_warning(&b.paths, true), None);
+        b.write("etc/axiom/config.toml", "[web\n");
+        assert_eq!(cockpit_warning(&b.paths, false), None);
+        b.write("etc/axiom/config.toml", "ROLES = [\"service-node\"]\n");
+        let text = cockpit_warning(&b.paths, false).unwrap();
+        // Every unit that `files` knows only with the cockpit.
+        let plain = files(Roles::ALL, false);
+        for (name, _) in files(Roles::ALL, true) {
+            let own = plain.iter().any(|(other, _)| *other == name);
+            assert_eq!(text.contains(name), !own, "{name}");
+        }
+        let stop = format!("systemctl disable --now {}", COCKPIT.join(" "));
+        for line in [
+            &stop,
+            "systemctl daemon-reload",
+            "systemctl enable --now axiom-tick.timer",
+            "systemctl enable --now axiom-monitor.timer",
+            "systemctl enable --now axiom-mount.service",
+        ] {
+            b.runner.route(line, Output::exited(0, "", ""));
+        }
+        enable(&b.paths, b.runner.as_ref(), &b.logger, Roles::ALL, false).unwrap();
+        assert_eq!(b.runner.calls()[0].display(), stop);
+        assert_eq!(cockpit_warning(&b.paths, false), None);
+        assert!(missing(&b.paths, Roles::ALL, false).is_empty());
     }
 
     #[test]

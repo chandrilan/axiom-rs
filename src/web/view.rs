@@ -965,6 +965,8 @@ pub fn build(
         "raid": super::raid::read(env, &btrfs),
         "server": timed(lap, "server", super::server::read(env, store, found)?),
     });
+    // V-773: on its own, the list above is as long as the macro takes.
+    data["failed"] = json!(super::wish::failures(&events(env, "action", 1), env.now));
     // Added on their own: one literal more would be too deep for the macro.
     data["pools"] = super::raid::pools(env, store, &btrfs);
     data["start"] = json!(super::wish::start_page(env.paths));

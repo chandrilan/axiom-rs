@@ -7,8 +7,14 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Before the update
 - Nothing to do.
 
+### New
+- **Web:** an action of the cockpit that fails (restart, backup, job, unblock and so on) sends a message with the reason, and every page shows it for an hour or until the same is asked for again. Before, it stood only in the log (V-773).
+
 ### Changed
 - **Web:** "Programs and logs" counts the RAM of a program as "Resources" does: only its own memory.
+- **Web:** the nightly measurement of the space also counts what lies in subvolumes of the same Btrfs (`/home` as `@home`, a folder of its own for photos) for its service; before, it stood under "rest". Snapshots stay out. Where there are such subvolumes, the first night shows one jump at these services, also in their growth a day (V-777).
+- **Live data:** a log shown for 1 h or 24 h is read from Docker once and then only for what is new, beside the values of the seconds, which no longer wait for it and get no gaps (V-774).
+- **Setup:** with the cockpit switched off in `config.toml`, `axiom setup --enable-timers` stops and removes its units, and `axiom check` names those still there (V-776).
 
 ### Fixed
 - **Setup:** after an update systemd reads changed units anew and the services of the cockpit start with them. Before, new limits and settings, such as those of 0.68.1 for the memory of the live data, counted only after a restart of the server.
@@ -27,6 +33,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Internal
 - The page check also checks the translation of the explanations of "Host".
+- The page check answers as an open second lock with invented values and once more as a closed one; a question repeated without end fails it (V-775).
 
 ## 0.68.1 (2027-01-01)
 

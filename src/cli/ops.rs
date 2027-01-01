@@ -336,6 +336,42 @@ pub(super) fn unreported_failure(
         != crate::notify::Channel::None
 }
 
+/// V-773: this command ended with a failure; if the cockpit started it, the
+/// page and a message say so. `told`: a message went out already.
+pub(super) fn cockpit_failure(
+    paths: &Paths,
+    owner: OwnerCheck,
+    clock: &Clock,
+    code: u8,
+    seen: &[u8],
+    told: bool,
+) {
+    if code == 0 || owner != OwnerCheck::Root {
+        return;
+    }
+    let Some(wish) = crate::web::wish::asked() else {
+        return;
+    };
+    let reason = super::error_text(&String::from_utf8_lossy(seen))
+        .or_else(crate::log::last_error)
+        .unwrap_or_else(|| format!("it ended with status {code}"));
+    let Ok(services) = services(paths, owner, false, clock) else {
+        return;
+    };
+    let http = UreqHttp::new();
+    let notifier = (!told)
+        .then(|| notifier(&services, paths, &http, &crate::record::Facts::none()).ok())
+        .flatten();
+    crate::web::wish::failed(
+        &wish,
+        &reason,
+        Timestamp::now().as_second(),
+        &services.logger,
+        open_history(&services.logger, &paths.history_db()).as_ref(),
+        notifier.as_ref().map(|n| n as &dyn crate::notify::Notify),
+    );
+}
+
 /// What helps with a failure nobody explained.
 const UNREPORTED: crate::notify::Why = crate::notify::Why::ActionNeeded("axiom status");
 

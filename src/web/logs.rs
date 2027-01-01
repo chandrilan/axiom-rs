@@ -29,6 +29,7 @@ const ALL: usize = 128 * 1024;
 /// Of a chosen range (V-759) so much at most.
 const RANGE_LINES: usize = 5000;
 const RANGE_ALL: usize = 1024 * 1024;
+const HOUR: i64 = 3600;
 
 /// The ranges one may ask for; anything else is the newest lines.
 #[must_use]
@@ -115,7 +116,7 @@ fn plain(line: &str) -> String {
 fn lines(stdout: &str, stderr: &str, most: usize, bytes: usize) -> String {
     let mut all: Vec<&str> = stdout.lines().chain(stderr.lines()).collect();
     // Each line begins with its time, all of the same width.
-    all.sort_by_key(|l| l.split(' ').next().unwrap_or(""));
+    all.sort_by_key(|l| time(l));
     let mut kept = Vec::new();
     let mut size = 0;
     for line in all.iter().rev().take(most) {
@@ -130,11 +131,49 @@ fn lines(stdout: &str, stderr: &str, most: usize, bytes: usize) -> String {
     kept.join("\n")
 }
 
+/// What was said of one container.
+#[derive(Default, PartialEq, Eq)]
+struct Said {
+    range: Option<&'static str>,
+    /// Lines, not the reason why there are none.
+    lines: bool,
+    text: String,
+}
+
+/// The time at the beginning of a line.
+fn time(line: &str) -> &str {
+    line.split(' ').next().unwrap_or("")
+}
+
+impl Said {
+    /// Where to go on (V-774): the time of the newest line, and the lines
+    /// before it that are still inside the range. That newest time is asked
+    /// for again, as several lines can have it.
+    fn resume(&self, range: &str, now: i64) -> Option<(String, String)> {
+        if !self.lines || self.range != Some(range) {
+            return None;
+        }
+        let newest = time(self.text.lines().next_back()?).to_owned();
+        newest.parse::<jiff::Timestamp>().ok()?;
+        let hours = range.strip_suffix('h')?.parse::<i64>().ok()?;
+        let oldest = jiff::Timestamp::from_second(now - hours * HOUR)
+            .ok()?
+            .to_string();
+        let inside = |l: &&str| (oldest.trim_end_matches('Z')..newest.as_str()).contains(&time(l));
+        let mut before = String::new();
+        for line in self.text.lines().filter(inside) {
+            before.push_str(line);
+            before.push('\n');
+        }
+        Some((newest, before))
+    }
+}
+
 /// What is being looked at.
 #[derive(Default)]
 pub struct Logs {
     asked: i64,
-    said: BTreeMap<String, String>,
+    said: BTreeMap<String, Said>,
     /// Ticks of each process at the last look, and when that was.
     ticks: BTreeMap<u32, (i64, i64)>,
 }
@@ -220,24 +259,41 @@ impl Logs {
         for name in wishes {
             // What the second lock wrote into the wish; only the known words.
             let asked = fs::read_to_string(wanted(env.paths).join(&name)).unwrap_or_default();
-            let (most, bytes, flag, value) = match range(asked.trim()) {
-                Some(since) => (RANGE_LINES, RANGE_ALL, "--since", since.to_owned()),
-                None => (LINES, ALL, "--tail", LINES.to_string()),
+            let range = range(asked.trim());
+            let (most, bytes) = match range {
+                Some(_) => (RANGE_LINES, RANGE_ALL),
+                None => (LINES, ALL),
             };
-            let command = Command::new(
-                "docker",
-                &["logs", "--timestamps", flag, &value, "--", &name],
-                Duration::from_secs(10),
-            );
-            let text = match env.runner.run(&command) {
-                Ok(out) if out.success() => lines(&out.stdout, &out.stderr, most, bytes),
-                Ok(out) => plain(out.stderr.lines().next().unwrap_or("")),
-                Err(error) => error.message().to_owned(),
+            let old = range.and_then(|r| self.said.get(&name)?.resume(r, env.now));
+            let (since, before) = match old {
+                Some((newest, before)) => (Some(newest), before),
+                None => (range.map(str::to_owned), String::new()),
+            };
+            // Docker reads so many lines from the end, never the whole file.
+            let most_ = most.to_string();
+            let mut args = vec!["logs", "--timestamps", "--tail", &most_];
+            if let Some(since) = &since {
+                args.extend(["--since", since]);
+            }
+            args.extend(["--", &name]);
+            let command = Command::new("docker", &args, Duration::from_secs(10));
+            let (good, text) = match env.runner.run(&command) {
+                Ok(out) if out.success() => (
+                    true,
+                    lines(&(before + &out.stdout), &out.stderr, most, bytes),
+                ),
+                Ok(out) => (false, plain(out.stderr.lines().next().unwrap_or(""))),
+                Err(error) => (false, error.message().to_owned()),
+            };
+            let said = Said {
+                range,
+                lines: good,
+                text,
             };
             let file = folder.join(&name);
-            if self.said.get(&name) != Some(&text) || !file.exists() {
-                publish(&folder, &name, &text)?;
-                self.said.insert(name.clone(), text);
+            if self.said.get(&name) != Some(&said) || !file.exists() {
+                publish(&folder, &name, &said.text)?;
+                self.said.insert(name.clone(), said);
             }
             let found = self.programs(env, &name);
             publish(&programs, &name, &found)?;
@@ -293,7 +349,7 @@ mod tests {
         );
         // A range is asked of Docker as such.
         b.route(
-            "docker logs --timestamps --since 1h -- app",
+            "docker logs --timestamps --tail 5000 --since 1h -- app",
             "2026-01-01T00:00:01Z one\n",
         );
         b.write("run/axiom-gate/wanted/app", "1h");
@@ -305,6 +361,53 @@ mod tests {
         // The page was left.
         logs.round(&env(now + 60)).unwrap();
         assert!(!dir(&b.paths).join("app").exists());
+    }
+
+    #[test]
+    fn a_range_is_read_once_and_then_only_what_is_new() {
+        // V-774.
+        let b = Bench::new();
+        let zone = jiff::tz::TimeZone::UTC;
+        let settings = super::super::Settings::default();
+        let now = jiff::Timestamp::now().as_second();
+        let env = |now: i64| Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        let at = |t: i64| {
+            let text = jiff::Timestamp::from_second(t).unwrap().to_string();
+            text.replace('Z', ".000000001Z")
+        };
+        let (old, mid, new) = (at(now - 3598), at(now - 60), at(now + 3));
+        let ask =
+            |since: &str| format!("docker logs --timestamps --tail 5000 --since {since} -- app");
+        b.write("run/axiom-gate/wanted/app", "1h");
+        b.route(&ask("1h"), &format!("{old} one\n{mid} two\n{mid} three\n"));
+        // Docker names the lines of that moment again.
+        b.route(&ask(&mid), &format!("{mid} two\n{mid} three\n{new} four\n"));
+        let read = || fs::read_to_string(dir(&b.paths).join("app")).unwrap();
+        let mut logs = Logs::default();
+        logs.round(&env(now)).unwrap();
+        assert_eq!(read(), format!("{old} one\n{mid} two\n{mid} three"));
+        // What is older than the range goes.
+        logs.round(&env(now + 5)).unwrap();
+        assert_eq!(read(), format!("{mid} two\n{mid} three\n{new} four"));
+        // After an error it begins anew.
+        b.runner.route(
+            &ask(&new),
+            crate::exec::Output::exited(1, "", "No such container: app"),
+        );
+        logs.round(&env(now + 8)).unwrap();
+        assert_eq!(read(), "No such container: app");
+        logs.round(&env(now + 11)).unwrap();
+        assert!(read().ends_with("three"));
     }
 
     #[test]

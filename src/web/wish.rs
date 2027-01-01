@@ -290,6 +290,82 @@ fn unblock(env: &Env<'_>, key: &str) -> Result<String, String> {
     }
 }
 
+/// Names the wish to the command it starts (V-773), as JSON.
+const ASKED: &str = "AXIOM_COCKPIT";
+/// So long the page shows an action that failed, in seconds.
+const SHOWN: i64 = 3600;
+
+/// The wish this command was started for. Steps and jobs below it have
+/// messages of their own.
+#[must_use]
+pub fn asked() -> Option<Wish> {
+    let below = |name: &str| std::env::var_os(name).is_some();
+    if below("AXIOM_NIGHTLY_RUN_ID") || below("AXIOM_TICK_JOB") {
+        return None;
+    }
+    serde_json::from_str::<Wish>(&std::env::var(ASKED).ok()?)
+        .ok()
+        .filter(Wish::valid)
+}
+
+/// Notes for the page that an action failed, and says so unless a message
+/// went out already.
+pub fn failed(
+    wish: &Wish,
+    reason: &str,
+    now: i64,
+    logger: &crate::log::Logger,
+    history: Option<&crate::history::History>,
+    notify: Option<&dyn crate::notify::Notify>,
+) {
+    let what = format!("{} {}", wish.what, wish.key);
+    let what = what.trim();
+    logger.warn(&format!("The cockpit asked in vain: {what}: {reason}"));
+    if let Some(history) = history {
+        history.record(
+            logger,
+            now,
+            "action",
+            None,
+            &[
+                ("what", wish.what.as_str().into()),
+                ("key", wish.key.as_str().into()),
+                ("by", wish.by.as_str().into()),
+                ("why", logger.redactor().apply(reason).into()),
+            ],
+        );
+    }
+    if let Some(notify) = notify {
+        notify.notify(
+            Level::Info,
+            "AXIOM action from the cockpit failed",
+            &format!("{what}: {reason} (cockpit, {})", wish.by),
+            None,
+        );
+    }
+}
+
+/// The actions that failed within the last hour and were not asked for again,
+/// the newest first: time, what, key and the reason.
+#[must_use]
+pub fn failures(events: &[crate::history::Event], now: i64) -> Vec<(i64, String, String, String)> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut found = Vec::new();
+    for event in events.iter().rev() {
+        let text = |key: &str| {
+            let value = event.data.get(key).and_then(|v| v.as_str());
+            value.unwrap_or_default().to_owned()
+        };
+        if event.time > now - SHOWN
+            && seen.insert((text("what"), text("key")))
+            && !text("why").is_empty()
+        {
+            found.push((event.time, text("what"), text("key"), text("why")));
+        }
+    }
+    found
+}
+
 const AXIOM: &str = "/usr/local/bin/axiom";
 /// The unit of a planned restart.
 const REBOOT: &str = "axiom-cockpit-reboot";
@@ -347,6 +423,8 @@ fn start(env: &Env<'_>, wish: &Wish, number: &str) -> Result<String, String> {
         )
     };
     args.push(format!("--unit={unit}"));
+    let asked = serde_json::to_string(wish).map_err(|e| e.to_string())?;
+    args.push(format!("--setenv={ASKED}={asked}"));
     args.push(AXIOM.to_owned());
     args.extend(words.into_iter().map(str::to_owned));
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -403,9 +481,14 @@ pub fn apply(env: &Env<'_>) {
                 };
                 env.notify.notify(Level::Info, title, &text, None);
             }
-            Err(reason) => env
-                .logger
-                .warn(&format!("The cockpit asked in vain: {reason}")),
+            Err(reason) => failed(
+                &wish,
+                &reason,
+                env.now,
+                env.logger,
+                env.history,
+                Some(env.notify),
+            ),
         }
     }
 }
@@ -449,13 +532,13 @@ mod tests {
         };
         for command in [
             format!(
-                "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW}-1 {AXIOM} stop blog"
+                "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW}-1 --setenv=AXIOM_COCKPIT={{\"what\":\"stop\",\"minutes\":0,\"key\":\"blog\",\"by\":\"op\"}} {AXIOM} stop blog"
             ),
             format!(
-                "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW}-2 {AXIOM} schedule run nightly"
+                "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW}-2 --setenv=AXIOM_COCKPIT={{\"what\":\"job\",\"minutes\":0,\"key\":\"nightly\",\"by\":\"op\"}} {AXIOM} schedule run nightly"
             ),
             format!(
-                "systemd-run --quiet --on-calendar=2027-01-16 04:00:00 --collect --unit={REBOOT} {AXIOM} reboot run --test"
+                "systemd-run --quiet --on-calendar=2027-01-16 04:00:00 --collect --unit={REBOOT} --setenv=AXIOM_COCKPIT={{\"what\":\"reboot\",\"minutes\":0,\"key\":\"04:00\",\"by\":\"op\"}} {AXIOM} reboot run --test"
             ),
         ] {
             b.route(&command, "");
@@ -472,13 +555,13 @@ mod tests {
             ran,
             [
                 format!(
-                    "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW}-1 {AXIOM} stop blog"
+                    "systemd-run --quiet --no-block --unit=axiom-cockpit-stop-{NOW}-1 --setenv=AXIOM_COCKPIT={{\"what\":\"stop\",\"minutes\":0,\"key\":\"blog\",\"by\":\"op\"}} {AXIOM} stop blog"
                 ),
                 format!(
-                    "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW}-2 {AXIOM} schedule run nightly"
+                    "systemd-run --quiet --no-block --unit=axiom-cockpit-job-{NOW}-2 --setenv=AXIOM_COCKPIT={{\"what\":\"job\",\"minutes\":0,\"key\":\"nightly\",\"by\":\"op\"}} {AXIOM} schedule run nightly"
                 ),
                 format!(
-                    "systemd-run --quiet --on-calendar=2027-01-16 04:00:00 --collect --unit={REBOOT} {AXIOM} reboot run --test"
+                    "systemd-run --quiet --on-calendar=2027-01-16 04:00:00 --collect --unit={REBOOT} --setenv=AXIOM_COCKPIT={{\"what\":\"reboot\",\"minutes\":0,\"key\":\"04:00\",\"by\":\"op\"}} {AXIOM} reboot run --test"
                 ),
             ]
         );
@@ -559,6 +642,60 @@ mod tests {
         assert!(ran.iter().any(|c| c == unblock), "{ran:?}");
         assert_eq!(b.notify.sent().len(), 2);
         assert!(crate::web::safety::again(&b.paths).exists());
+    }
+
+    #[test]
+    fn an_action_that_fails_is_told_and_shown_until_it_is_asked_for_again() {
+        // V-773.
+        let b = Bench::new();
+        b.write(
+            "run/axiom-gate/wish/1",
+            r#"{"what":"unban","key":"203.0.113.9","by":"op"}"#,
+        );
+        let facts = crate::record::Facts::from_env(&b.paths);
+        let env = Env {
+            paths: &b.paths,
+            runner: &b.runner,
+            logger: &b.logger,
+            notify: &b.notify,
+            history: Some(&b.history),
+            facts: &facts,
+            now: NOW,
+            zone: jiff::tz::TimeZone::UTC,
+            nightly_run_id: None,
+            aio: false,
+        };
+        b.runner.route(
+            "cscli decisions delete --ip 203.0.113.9",
+            crate::exec::Output::exited(1, "", "no connection"),
+        );
+        apply(&env);
+        let sent = b.notify.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].1, "AXIOM action from the cockpit failed");
+        let events = || {
+            b.history
+                .events(&crate::history::Query {
+                    kind: Some("action".to_owned()),
+                    since: None,
+                    until: None,
+                })
+                .unwrap()
+        };
+        let found = failures(&events(), NOW + 60);
+        assert_eq!(found.len(), 1);
+        assert_eq!((&*found[0].1, &*found[0].2), ("unban", "203.0.113.9"));
+        assert!(found[0].3.contains("no connection"), "{found:?}");
+        assert!(failures(&events(), NOW + SHOWN).is_empty());
+        b.history
+            .try_record(
+                NOW + 90,
+                "action",
+                None,
+                &[("what", "unban".into()), ("key", "203.0.113.9".into())],
+            )
+            .unwrap();
+        assert!(failures(&events(), NOW + 120).is_empty());
     }
 
     #[test]
