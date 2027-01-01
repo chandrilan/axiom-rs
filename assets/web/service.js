@@ -101,19 +101,25 @@ const processes = by => {
   put('logprocs'); $('logcopy').textContent = tr('Copy');
   $('logdlg').showModal();
   tail = new EventSource('/gate/live/stream?logs=_host');
-  // The order holds for ten seconds and the load is smoothed: a list that
-  // sorts itself anew with every look cannot be read.
-  const load = new Map(); let order = [], sorted = 0;
+  // The load is the mean of the last 30 seconds, and the order holds for ten:
+  // a list that sorts itself anew with every look cannot be read. Those that
+  // do nothing stand folded below a line.
+  const seen = new Map(); let order = [], sorted = 0, open = false;
   tail.addEventListener('procs', e => {
-    const cores = near?.cores || 1, mem = by === 'mem';
+    const cores = near?.cores || 1, mem = by === 'mem', at = Date.now();
     const now = new Map(JSON.parse(e.data).p.map(p => [p[0] + ' ' + p[4], p]));
-    for (const [key, p] of now) if (p[1] !== null) load.set(key, load.has(key) ? load.get(key) * .7 + p[1] * .3 : p[1]);
-    const weight = key => mem ? now.get(key)[2] : load.get(key) ?? 0;
+    for (const [key, p] of now) if (p[1] !== null) seen.set(key, [...seen.get(key) || [], [at, p[1]]].filter(x => at - x[0] <= 30000));
+    const load = key => { const l = seen.get(key); return l?.length ? l.reduce((a, x) => a + x[1], 0) / l.length / cores : undefined };
+    const weight = key => mem ? now.get(key)[2] : load(key) ?? 0;
     order = order.filter(key => now.has(key));
     order.push(...[...now.keys()].filter(key => !order.includes(key)));
     // The first two looks have no load yet.
-    if (Date.now() - sorted > 10000 || !load.size) { order.sort((a, b) => weight(b) - weight(a) || now.get(b)[2] - now.get(a)[2]); if (load.size) sorted = Date.now() }
-    put('logprocs', h('ul', { class: 'rows procs' }, order.map(key => { const [path, , bytes, count, unit] = now.get(key), share = load.get(key); return h('li', {}, h('span', {}, h('b', {}, text(path)), h('small', { class: 'dim' }, text([unitName(unit), count > 1 && `× ${count}`].filter(Boolean).join(' ')))), h('span', {}, mem ? ram(bytes) : share === undefined ? '…' : fix(share / cores, share / cores < 10 ? 1 : 0) + ' %')) })));
+    if (at - sorted > 10000 || !seen.size) { order.sort((a, b) => weight(b) - weight(a) || now.get(b)[2] - now.get(a)[2]); if (seen.size) sorted = at }
+    const idle = key => !mem && load(key) !== undefined && load(key) < .05;
+    const row = key => { const [path, , bytes, count, unit] = now.get(key), share = load(key); return h('li', {}, h('span', {}, h('b', {}, text(path)), h('small', { class: 'dim' }, text([unitName(unit), count > 1 && `× ${count}`].filter(Boolean).join(' ')))), h('span', {}, mem ? ram(bytes) : share === undefined ? '…' : fix(share, share < 10 ? 1 : 0) + ' %')) };
+    const rows = keys => h('ul', { class: 'rows procs' }, keys.map(row)), still = order.filter(idle);
+    put('logprocs', [!mem && h('p', { class: 'dim' }, tr('Processor: mean of the last 30 seconds.')), rows(order.filter(key => !idle(key))),
+      still.length > 0 && h('details', { class: 'fold', open, on: { toggle: e => { open = e.target.open } } }, h('summary', {}, tr`${num(still.length)} at 0.0 %`), rows(still))].filter(Boolean));
   });
   tail.onerror = () => { if (tail?.readyState === 2) put('logprocs', h('p', {}, tr('No answer. The second lock has to be open.'))) };
 };
