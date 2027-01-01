@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Internal
+- The release tries again when GitHub fails while it is published; before, one HTTP 500 cost the whole run.
+
 ## 0.69.0 (2027-01-01)
 
 ### Before the update

@@ -195,7 +195,15 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ inputs.version }}
-        run: gh release create "v$VERSION" dist/* --verify-tag --title "AXIOM $VERSION" --notes-file notes.md
+        run: |
+          # An outage of GitHub in this last step must not cost the whole run
+          # (0.69.0: HTTP 500). An answer can fail although it is published.
+          for try in 1 2 3 4; do
+            gh release create "v$VERSION" dist/* --verify-tag --title "AXIOM $VERSION" --notes-file notes.md && exit 0
+            sleep $((try * 20))
+            [ "$(gh release view "v$VERSION" --json isDraft,assets --jq '[.isDraft, (.assets | length)] | join(" ")' 2>/dev/null)" = "false $(ls dist | wc -l)" ] && exit 0
+          done
+          exit 1
 
   # A run that published nothing leaves no tag behind.
   untag:
