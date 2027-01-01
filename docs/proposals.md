@@ -4,7 +4,7 @@ Proposals of **any kind** are welcome: new features, a new implementation, remov
 
 **Permanent rule:** whenever an AI has a new idea or notices how something is or works, and a change is conceivably better, it **must** propose it (not only "may"), no matter how small or large: from a tiny detail to a complete rebuild or a removal without replacement. Never keep something just because it is so. The operator always has the last word.
 
-Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-746.
+Status: `open`, `approved`, `in progress`, `later` (some day, neither rejected nor released), `rejected`. **An implemented proposal is deleted at once, in the commit that implements it** (operator 2026-12-22; state and reasons are in `DECISIONS.md`, `CHANGELOG.md` and the code); IDs are never used again. Of the rejected ones only those stay that somebody is likely to propose again; the rest are deleted (operator 2026-12-29). The next free ID is V-747.
 
 ## Open wishes (operator, 2026-12-30/31)
 
@@ -22,6 +22,7 @@ What no row below says. Delete an entry when it is done or decided.
 |----|------|------|----------|--------|--------|
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. | open |
 | V-745 | New | Web / Resources | A tapped container shows what it is doing: the programs inside it with their processor and memory share (names only, no arguments) and its last log lines; both read live and not stored. | Operator 2027-01-01 asked who and what inside `immich` used 28 % of the processor from 03:00. It was Immich's checksum check: a thread of the server process, named only in the log, so a list of programs alone would not have answered it. | open |
+| V-746 | New | Backup | AXIOM reads from Immich's configuration when its integrity checks run and names them if they fall into the night's window (default: both 03:00). | Operator 2027-01-01: the checksum check runs daily at 03:00 for up to 1 h and saves its position only at its end; a night that stops Immich before that makes it start over at the same place, without anyone noticing. | open |
 
 ## Rejected
 
