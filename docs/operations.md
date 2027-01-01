@@ -397,6 +397,7 @@ Known, not solved, and accepted for now.
 
 ## Common problems
 
+- **"AXIOM: live data" holds hundreds of MB, near its limit of 256 MB (up to 0.68.0):** after large container logs the allocator kept the freed buffers; the services give them back now.
 - **The night report named findings under "Still open" that had been dismissed or muted (up to 0.61.0):** fixed; what was taken off the list is no longer named there.
 - **"⛶" under "Details" closed the view instead of enlarging the chart (up to 0.59.0):** fixed; the page check now presses every button of every view.
 - **Curves with holes of a minute or two while the server ran (up to 0.57.0):** a measurement that came late left a minute without a value; since then one such minute is filled, and `axiom.log` says `resources: … minute(s) without a measurement` with the seconds since the one before.

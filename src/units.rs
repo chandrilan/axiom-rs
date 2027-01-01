@@ -99,6 +99,9 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 MemoryMax=256M
 TasksMax=64
+# Large buffers go back to the system when freed; by default the allocator
+# keeps them, and container logs left the service at its limit.
+Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072
 
 [Install]
 WantedBy=multi-user.target
@@ -182,6 +185,9 @@ SystemCallArchitectures=native
 SystemCallFilter=@system-service
 MemoryMax=384M
 TasksMax=80
+# Large buffers go back to the system when freed; by default the allocator
+# keeps them, and container logs left the service at its limit.
+Environment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072
 ";
 
 /// V-536: somebody opened the cockpit after a pause; the second lock notes it.
@@ -492,6 +498,15 @@ mod tests {
     use super::*;
     use crate::exec::Output;
     use crate::testing::Bench;
+
+    #[test]
+    fn services_that_read_logs_give_memory_back() {
+        for unit in [FEED, GATE] {
+            assert!(
+                unit.contains("\nEnvironment=MALLOC_ARENA_MAX=2 MALLOC_MMAP_THRESHOLD_=131072\n")
+            );
+        }
+    }
 
     #[test]
     fn the_tick_unit_keeps_started_jobs_alive_and_the_journal_quiet() {
