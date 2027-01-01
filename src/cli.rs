@@ -55,6 +55,8 @@ pub fn run(
         inner: err,
         seen: Vec::new(),
     };
+    // By hand and not open before: refused as busy it leaves nothing behind.
+    let mut opened = None;
     let code = if let Some((job, reason)) = waits(args, paths, owner) {
         let _ = writeln!(out, "{job}: not now, {reason}.");
         0
@@ -62,6 +64,11 @@ pub fn run(
         if owner == OwnerCheck::Root
             && let Some(job) = going_on(args)
         {
+            if std::env::var_os("AXIOM_TICK_JOB").is_none()
+                && crate::defer::pending(paths, &job).is_none()
+            {
+                opened = Some(job.clone());
+            }
             crate::defer::begin(paths, &job, clock.now);
         }
         dispatch(args, paths, owner, clock, out, &mut tee)
@@ -75,6 +82,8 @@ pub fn run(
             && let Some(job) = &scheduled
         {
             settle_busy(paths, &job.to_string_lossy());
+        } else if let Some(job) = &opened {
+            crate::defer::clear(paths, job);
         }
         return if scheduled.is_some() { 0 } else { code };
     }
