@@ -4,6 +4,16 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** under "Resources", the programs of a container, project or service of the host are shut until its row is tapped; before, those of the three largest were open.
+- **Web:** the ranges of 10 minutes to 1 hour under "Resources" are drawn anew every 5 or 10 seconds instead of every second, and not while a finger is on the screen or the page is being scrolled.
+
+### Fixed
+- **Web:** "Resources" no longer stutters on a phone with many containers: every second, and at every move of a finger over a chart, everything measured was gathered again.
+
 ## 0.70.1 (2027-01-01)
 
 ### Before the update
