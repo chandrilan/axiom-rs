@@ -87,7 +87,6 @@ impl Rig {
             history: Some(&self.bench.history),
             steps: &self.steps,
             locks: &self.locks,
-            hostname: "debian-server",
             snapshots: timeshift,
             aio: self.bench.aio(),
             skip: &[],
@@ -155,9 +154,8 @@ fn a_quiet_night_runs_all_steps_in_order_and_sends_one_info_message() {
         (Level::Info, "AXIOM nightly run completed")
     );
     assert!(sent[0].2.starts_with("AXIOM nightly run · all up to date"));
-    assert!(sent[0].2.contains(
-        "Steps: pull 1 s · backup 1 s · aio-backup 1 s · snapshot 1 s · updates 1 s · reboot 1 s"
-    ));
+    // Every step went well: none is listed.
+    assert!(!sent[0].2.contains("Steps:"), "{}", sent[0].2);
     let last = state::read(&rig.bench.paths).unwrap();
     assert_eq!((last.status.as_str(), last.duration_seconds), ("ok", 6));
     assert_eq!(last.finished_at, Some(START + 6));
@@ -512,7 +510,6 @@ fn the_restart_announcement_uses_the_layout_and_falls_back_to_the_summary() {
         "apt_package\tcurl|1|2\n",
         Some("Nightly run: backup: ok, 1 s"),
         "Restarting now; AIO and the services start again after boot.",
-        "debian-server",
         "2026-12-10 03:04",
     );
     assert!(
@@ -521,20 +518,15 @@ fn the_restart_announcement_uses_the_layout_and_falls_back_to_the_summary() {
     );
     assert!(text.contains("apt: 1 package (curl)"));
     assert!(html.unwrap().contains("restarting the server"));
-    let (text, html) = restart_announcement(
-        "container_counts\tx|1|0|0\n",
-        None,
-        "n",
-        "h",
-        "2026-12-10 03:04",
-    );
+    let (text, html) =
+        restart_announcement("container_counts\tx|1|0|0\n", None, "n", "2026-12-10 03:04");
     assert_eq!(text, "Nightly run before the restart.");
     assert!(html.is_none());
 }
 
 #[test]
 fn the_sample_message_is_the_documented_one() {
-    let message = sample("debian-server", "2026-12-10 03:04").unwrap();
+    let message = sample("2026-12-10 03:04").unwrap();
     assert!(
         message
             .text
@@ -543,7 +535,7 @@ fn the_sample_message_is_the_documented_one() {
     assert!(
         message
             .text
-            .ends_with("debian-server · 2026-12-10 03:04 · took 12 min 35 s (sample)")
+            .ends_with("\n2026-12-10 03:04 · took 12 min 35 s (sample)")
     );
 }
 
@@ -886,8 +878,7 @@ fn the_example_in_the_readme_is_what_axiom_writes() {
         duration_text: "took 9 min 41 s",
         failed_steps: 0,
         note: None,
-        hostname: "myserver",
-        stamp: "2026-11-02 03:10",
+        stamp: "02.11.2026, 03:10",
     })
     .unwrap();
     let readme = include_str!("../../README.md");

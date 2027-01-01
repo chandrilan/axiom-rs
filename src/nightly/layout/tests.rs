@@ -33,8 +33,7 @@ fn compose_case(case: &str) -> Result<Message, LayoutError> {
         duration_text: lines[2],
         failed_steps: lines[3].parse().unwrap(),
         note,
-        hostname: "debian-server",
-        stamp: "2026-12-10 03:04",
+        stamp: "10.12.2026, 03:04",
     })
 }
 
@@ -59,7 +58,6 @@ fn a_malformed_container_count_is_a_layout_error_not_a_panic() {
         duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
-        hostname: "h",
         stamp: "2026-12-10 03:04",
     })
     .unwrap_err();
@@ -75,7 +73,6 @@ fn changed_containers_without_a_summary_are_never_called_no_report() {
         duration_text: "took 1 s",
         failed_steps: 1,
         note: None,
-        hostname: "",
         stamp: "2026-12-10 03:04",
     })
     .unwrap();
@@ -98,7 +95,6 @@ fn a_count_line_with_the_wrong_number_of_fields_counts_as_no_report() {
         duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
-        hostname: "",
         stamp: "2026-12-10 03:04",
     })
     .unwrap();
@@ -133,7 +129,6 @@ fn night(facts: &str) -> String {
         duration_text: "20 min",
         failed_steps: 0,
         note: None,
-        hostname: "debian-server",
         stamp: "2026-12-17 03:04",
     })
     .unwrap()
@@ -179,7 +174,6 @@ fn the_second_copy_is_one_phrase_in_the_footer_and_a_deviation_has_its_own_line(
             duration_text: "1 min",
             failed_steps: 0,
             note: None,
-            hostname: "srv",
             stamp: "2026-12-10 03:04",
         })
         .unwrap()
@@ -197,14 +191,11 @@ fn the_steps_are_one_short_line_and_odd_summaries_stay_as_they_are() {
     let steps = |summary: &str| steps_line(summary);
     assert_eq!(
         steps("Nightly run took 12 min 35 s. backup: ok, 1 min 40 s; updates: FAILED (exit status 3), 1 s; timeshift: WARNING (exit status 1), 2 s").line,
-        "Steps: backup 1 min 40 s · ✖ updates failed (exit 3) 1 s · ⚠ timeshift warning (exit 1) 2 s"
+        "Steps: ✖ updates failed (exit 3) 1 s · ⚠ timeshift warning (exit 1) 2 s"
     );
-    assert_eq!(
-        steps("Nightly run: backup: ok, 1 h 2 min").line,
-        "Steps: backup 1 h 2 min"
-    );
+    assert_eq!(steps("Nightly run: backup: ok, 1 h 2 min").line, "");
     let noted = steps("Nightly run took 5 s. backup: ok, 1 s The Pi runs an older version.");
-    assert_eq!(noted.line, "Steps: backup 1 s");
+    assert_eq!(noted.line, "");
     assert_eq!(noted.note.as_deref(), Some("The Pi runs an older version."));
     for odd in [
         "S3",
@@ -235,7 +226,6 @@ fn a_failed_update_step_with_aio_updates_does_not_claim_nothing_changed() {
         duration_text: "took 1 s",
         failed_steps: 2,
         note: None,
-        hostname: "",
         stamp: "2026-12-20 02:30",
     })
     .unwrap();
@@ -266,7 +256,6 @@ fn aio_updates_name_the_versions_or_else_the_image_ids() {
         duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
-        hostname: "",
         stamp: "2026-12-20 03:04",
     })
     .unwrap();
@@ -342,7 +331,6 @@ fn the_report_names_why_the_docker_updates_were_postponed() {
         duration_text: "took 1 s",
         failed_steps: 1,
         note: None,
-        hostname: "",
         stamp: "2026-12-21 02:30",
     })
     .unwrap();
@@ -365,7 +353,6 @@ fn the_postponed_note_also_stands_beside_a_container_summary() {
         duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
-        hostname: "",
         stamp: "2026-12-21 02:30",
     })
     .unwrap();
@@ -415,12 +402,11 @@ fn an_empty_duration_is_left_out_of_the_last_line() {
         duration_text: "",
         failed_steps: 0,
         note: None,
-        hostname: "debian-server",
         stamp: "2026-12-21 01:37",
     })
     .unwrap()
     .text;
-    assert!(text.ends_with("debian-server · 2026-12-21 01:37"), "{text}");
+    assert!(text.ends_with("\n2026-12-21 01:37"), "{text}");
 }
 
 #[test]
@@ -433,7 +419,6 @@ fn the_report_names_the_project_and_reason_of_a_failed_pull() {
         duration_text: "took 1 s",
         failed_steps: 1,
         note: None,
-        hostname: "",
         stamp: "2026-12-21 03:21",
     })
     .unwrap();
@@ -457,7 +442,6 @@ fn a_partial_pull_stands_beside_the_container_summary() {
         duration_text: "took 1 s",
         failed_steps: 0,
         note: None,
-        hostname: "",
         stamp: "2026-12-21 03:21",
     })
     .unwrap();

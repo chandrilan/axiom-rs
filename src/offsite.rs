@@ -1245,7 +1245,6 @@ impl Offsite<'_> {
             notify: self.env.notify,
             logger: self.env.logger,
             zone: &self.env.zone,
-            hostname: self.hostname,
             now: (self.clock)(),
         }
         .step(false);

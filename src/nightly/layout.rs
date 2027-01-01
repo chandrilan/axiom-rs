@@ -51,7 +51,6 @@ pub struct Input<'a> {
     pub failed_steps: u32,
     /// The note before a restart (`Outcome::Reboot` only).
     pub note: Option<&'a str>,
-    pub hostname: &'a str,
     /// `YYYY-MM-DD HH:MM` in local time.
     pub stamp: &'a str,
 }
@@ -399,11 +398,8 @@ pub fn compose(input: &Input<'_>) -> Result<Message, LayoutError> {
     let mut c = collect(input.facts)?;
     tidy_nextcloud(&mut c);
     let (accent, word) = headline(input, &c);
-    let mut meta = input.hostname.to_owned();
-    if !meta.is_empty() {
-        meta.push_str(" · ");
-    }
-    meta.push_str(input.stamp);
+    // No host name: it says nothing to the one who reads it.
+    let mut meta = input.stamp.to_owned();
     if !input.duration_text.is_empty() {
         let _ = write!(meta, " · {}", input.duration_text);
     }
@@ -745,8 +741,10 @@ fn foot(html: &mut String, text: &mut String, input: &Input<'_>, c: &Collected, 
             let _ = write!(text, "\n{line}");
         }
     }
-    let _ = write!(html, "{}<br/>", escape(&steps.line));
-    let _ = write!(text, "\n{}", steps.line);
+    if !steps.line.is_empty() {
+        let _ = write!(html, "{}<br/>", escape(&steps.line));
+        let _ = write!(text, "\n{}", steps.line);
+    }
     if let Some(note) = &steps.note {
         let _ = write!(html, "{}<br/>", escape(note));
         let _ = write!(text, "\n{note}");
@@ -775,12 +773,7 @@ const STALE_COPY: &str = "copied, but the backups of the server are older than a
 
 /// The message about a copy that came after the nightly message (V-189).
 #[must_use]
-pub fn copy_message(line: &str, stale: bool, hostname: &str, stamp: &str) -> Message {
-    let meta = if hostname.is_empty() {
-        stamp.to_owned()
-    } else {
-        format!("{hostname} · {stamp}")
-    };
+pub fn copy_message(line: &str, stale: bool, stamp: &str) -> Message {
     let (color, note) = if stale {
         (YELLOW, format!("{STALE_COPY}\n"))
     } else {
@@ -796,9 +789,9 @@ pub fn copy_message(line: &str, stale: bool, hostname: &str, stamp: &str) -> Mes
             "<h3>{} AXIOM offsite copy completed</h3>{shown}{}<br/><hr/>{}",
             font(color, "●"),
             escape(line),
-            font(GREY, &escape(&meta))
+            font(GREY, &escape(stamp))
         ),
-        text: format!("{note}{line}\n\n{meta}"),
+        text: format!("{note}{line}\n\n{stamp}"),
     }
 }
 
@@ -825,8 +818,8 @@ fn split_duration(tail: &str) -> (&str, &str) {
     tail.split_at(end)
 }
 
-/// `Steps: backup 1 min 40 s · updates 10 min 43 s`, a failed one marked
-/// `✖ updates failed (exit 3) 1 s`. The summary of the night is
+/// Only the steps that did not simply go well, such as
+/// `Steps: ✖ updates failed (exit 3) 1 s`. The summary of the night is
 /// `Nightly run took T. name: word, duration; …` (or `Nightly run: …`);
 /// anything that does not look like that stays as it is.
 fn steps_line(summary: &str) -> Steps {
@@ -875,22 +868,30 @@ fn steps_line(summary: &str) -> Steps {
             note = Some(after.trim().to_owned());
         }
         let code = word.rsplit(' ').next().unwrap_or("").trim_end_matches(')');
-        items.push(if word == "ok" {
-            format!("{name} {duration}")
-        } else if let Some(nights) = word.strip_prefix("postponed (night ") {
-            // V-204: nothing was done, and it says how often in a row
-            format!(
-                "⏸ {name} postponed (night {})",
-                nights.trim_end_matches(')')
-            )
-        } else if word.starts_with("WARNING") {
-            format!("⚠ {name} warning (exit {code}) {duration}")
-        } else {
-            format!("✖ {name} failed (exit {code}) {duration}")
-        });
+        // What went well needs no line of its own.
+        if word == "ok" {
+            continue;
+        }
+        items.push(
+            if let Some(nights) = word.strip_prefix("postponed (night ") {
+                // V-204: nothing was done, and it says how often in a row
+                format!(
+                    "⏸ {name} postponed (night {})",
+                    nights.trim_end_matches(')')
+                )
+            } else if word.starts_with("WARNING") {
+                format!("⚠ {name} warning (exit {code}) {duration}")
+            } else {
+                format!("✖ {name} failed (exit {code}) {duration}")
+            },
+        );
     }
     Steps {
-        line: format!("Steps: {}", items.join(" · ")),
+        line: if items.is_empty() {
+            String::new()
+        } else {
+            format!("Steps: {}", items.join(" · "))
+        },
         note,
     }
 }

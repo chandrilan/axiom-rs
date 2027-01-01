@@ -278,7 +278,6 @@ pub struct Nightly<'a> {
     pub history: Option<&'a History>,
     pub steps: &'a dyn Steps,
     pub locks: &'a Locks,
-    pub hostname: &'a str,
     /// Whether there are system snapshots.
     pub snapshots: bool,
     /// Whether the AIO backup step runs.
@@ -592,7 +591,7 @@ impl Nightly<'_> {
     }
 
     fn stamp(&self) -> String {
-        timefmt::format_epoch(self.now(), &self.zone, "%Y-%m-%d %H:%M")
+        timefmt::format_epoch(self.now(), &self.zone, "%d.%m.%Y, %H:%M")
     }
 
     fn reporter(&self) -> report::Reporter<'_> {
@@ -602,7 +601,6 @@ impl Nightly<'_> {
             notify: self.notify,
             logger: self.logger,
             zone: &self.zone,
-            hostname: self.hostname,
             now: self.now(),
         }
     }
@@ -683,7 +681,6 @@ impl Nightly<'_> {
             duration_text,
             failed_steps,
             note,
-            hostname: self.hostname,
             stamp: &stamp,
         });
         match built {
@@ -1105,10 +1102,7 @@ message\tAXIOM boot recovery completed: example
 ///
 /// # Errors
 /// Never in practice (the facts are fixed); the layout error otherwise.
-pub fn sample(
-    hostname: &str,
-    stamp: &str,
-) -> std::result::Result<layout::Message, layout::LayoutError> {
+pub fn sample(stamp: &str) -> std::result::Result<layout::Message, layout::LayoutError> {
     layout::compose(&Input {
         facts: SAMPLE_FACTS,
         outcome: Outcome::Ok,
@@ -1116,7 +1110,6 @@ pub fn sample(
         duration_text: "took 12 min 35 s (sample)",
         failed_steps: 0,
         note: None,
-        hostname,
         stamp,
     })
 }
@@ -1128,7 +1121,6 @@ pub fn restart_announcement(
     facts: &str,
     summary: Option<&str>,
     note: &str,
-    hostname: &str,
     stamp: &str,
 ) -> (String, Option<String>) {
     let summary = summary
@@ -1142,7 +1134,6 @@ pub fn restart_announcement(
         duration_text: "",
         failed_steps: 0,
         note: Some(note),
-        hostname,
         stamp,
     }) {
         Ok(message) if !message.text.is_empty() => (message.text, Some(message.html)),

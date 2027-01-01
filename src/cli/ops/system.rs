@@ -49,8 +49,7 @@ pub(in crate::cli) fn reboot_run(
                 let sleep = |pause: std::time::Duration| std::thread::sleep(pause);
                 let mut reboot = Reboot::new(
                     env, state, locks, &compose, &now, &sleep, &has_tool, summary,
-                )
-                .with_hostname(services.config.text("HOSTNAME").unwrap_or_default());
+                );
                 reboot.run(proof, test, out)
             })
             .map_err(|error| crate::job::RunFailure { error, safe: true })?

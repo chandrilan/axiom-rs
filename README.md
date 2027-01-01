@@ -155,8 +155,7 @@ apt: 2 packages (curl, openssl)
 
 Backup: 412.80 GB (1.24 GB new) · 4 min 12 s
 Offsite: 1.26 GB new · 14m 10s · 17 snapshots · disk 40% used
-Steps: backup 4 min 12 s · updates 5 min 20 s · reboot 3 s
-myserver · 2026-11-02 03:10 · took 9 min 41 s
+02.11.2026, 03:10 · took 9 min 41 s
 ~~~
 
 ## Documentation

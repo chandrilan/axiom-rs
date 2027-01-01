@@ -79,7 +79,6 @@ pub struct Reporter<'a> {
     pub notify: &'a dyn Notify,
     pub logger: &'a Logger,
     pub zone: &'a TimeZone,
-    pub hostname: &'a str,
     pub now: i64,
 }
 
@@ -202,7 +201,6 @@ impl Reporter<'_> {
             duration_text: &kept.duration_text,
             failed_steps: 0,
             note: None,
-            hostname: self.hostname,
             stamp: &kept.stamp,
         });
         let (text, html) = match built {
@@ -215,13 +213,8 @@ impl Reporter<'_> {
 
     /// The copy came after the nightly message.
     fn send_copy(&self, result: &PullResult) {
-        let stamp = crate::timefmt::format_epoch(result.at, self.zone, "%Y-%m-%d %H:%M");
-        let message = layout::copy_message(
-            &pulled_line(result),
-            result.status == "stale",
-            self.hostname,
-            &stamp,
-        );
+        let stamp = crate::timefmt::format_epoch(result.at, self.zone, "%d.%m.%Y, %H:%M");
+        let message = layout::copy_message(&pulled_line(result), result.status == "stale", &stamp);
         self.notify.notify_direct(
             Level::Info,
             "AXIOM offsite copy completed",
@@ -310,7 +303,6 @@ mod tests {
                 notify: &self.bench.notify,
                 logger: &self.bench.logger,
                 zone: &TimeZone::UTC,
-                hostname: "srv",
                 now,
             })
         }
@@ -419,10 +411,7 @@ mod tests {
         let sent = rig.sent();
         assert_eq!(sent.len(), 2);
         assert_eq!(sent[1].1, "AXIOM offsite copy completed");
-        assert_eq!(
-            sent[1].2,
-            "3 h 53 min · 1 snapshot\n\nsrv · 2026-12-11 18:50"
-        );
+        assert_eq!(sent[1].2, "3 h 53 min · 1 snapshot\n\n11.12.2026, 18:50");
     }
 
     #[test]

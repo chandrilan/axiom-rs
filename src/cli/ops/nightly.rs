@@ -240,11 +240,6 @@ pub(in crate::cli) fn nightly_run(
         .with_alert_sink(move |subject, text| crate::nightly::alerts::add(&state, subject, text));
     let history = super::open_history(&services.logger, &paths.history_db());
     let locks = Locks::open(paths.lock_dir())?;
-    let hostname = services
-        .config
-        .text("HOSTNAME")
-        .unwrap_or_default()
-        .to_owned();
     let snapshots = crate::btrfs::root_layout(services.runner.as_ref()).is_some();
     let steps = SystemSteps { debug };
     let now = || Timestamp::now().as_second();
@@ -262,7 +257,6 @@ pub(in crate::cli) fn nightly_run(
         history: history.as_ref(),
         steps: &steps,
         locks: &locks,
-        hostname: &hostname,
         snapshots,
         aio: services.config.aio_enabled(),
         skip: &skip,
@@ -292,14 +286,8 @@ pub(in crate::cli) fn nightly_sample(
     clock: &Clock,
 ) -> Result<()> {
     use crate::notify::Level;
-    let hostname = services
-        .config
-        .text("HOSTNAME")
-        .unwrap_or_default()
-        .to_owned();
-    let stamp = crate::timefmt::format_epoch(clock.now, &clock.zone, "%Y-%m-%d %H:%M");
-    let message =
-        crate::nightly::sample(&hostname, &stamp).map_err(|error| Error::failure(error.0))?;
+    let stamp = crate::timefmt::format_epoch(clock.now, &clock.zone, "%d.%m.%Y, %H:%M");
+    let message = crate::nightly::sample(&stamp).map_err(|error| Error::failure(error.0))?;
     let http = UreqHttp::new();
     let notifier = notifier(services, paths, &http, &crate::record::Facts::none())?;
     let channel = notifier.notify(

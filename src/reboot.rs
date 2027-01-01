@@ -229,7 +229,6 @@ pub struct Reboot<'a> {
     /// The nightly summary, if the run is a step of the nightly run.
     summary: Option<String>,
     /// The host name for the layout of the announcement inside a nightly run.
-    hostname: Option<String>,
     /// Restart or power off.
     power: Power,
 }
@@ -258,17 +257,8 @@ impl<'a> Reboot<'a> {
             aio_stopped: false,
             repository: None,
             summary,
-            hostname: None,
             power: Power::Restart,
         }
-    }
-
-    /// Sets the host name; inside a nightly run the announcement then carries
-    /// the night's report in the layout of the nightly message.
-    #[must_use]
-    pub fn with_hostname(mut self, hostname: &str) -> Self {
-        self.hostname = Some(hostname.to_owned());
-        self
     }
 
     fn run_id(&self) -> &str {
@@ -392,12 +382,11 @@ impl<'a> Reboot<'a> {
             // The facts file lies below /run and is gone after the restart, so
             // the announcement goes out at once and carries the night's report.
             let stamp =
-                crate::timefmt::format_epoch((self.clock)(), &self.env.zone, "%Y-%m-%d %H:%M");
+                crate::timefmt::format_epoch((self.clock)(), &self.env.zone, "%d.%m.%Y, %H:%M");
             let (text, html) = crate::nightly::restart_announcement(
                 &self.env.facts.read(),
                 self.summary.as_deref(),
                 &note,
-                self.hostname.as_deref().unwrap_or(""),
                 &stamp,
             );
             self.env

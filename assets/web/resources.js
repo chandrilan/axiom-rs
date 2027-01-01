@@ -1,6 +1,9 @@
 // Resources (V-384): every curve of the server over one range, one cursor for
 // all of them, and below what the containers or projects take of it.
 'use strict';
+// A job of the schedule runs in a unit named after it, with the time and the
+// process behind: only the job says something.
+const jobName = name => name.replace(/^axiom-job-(.+?)(?:-\d+)+$/, '$1');
 {
 const { h, s, put, $, num, fix, size, ram, clock, date, tr, sum, nice, stamp, long } = AX.ui;
 const RANGES = [['m1', '1 min'], ['m10', '10 min'], ['m30', '30 min'], ['hour', '1 h'], ['h6', '6 h'], ['h12', '12 h'], ['day', '24 h'], ['week', '7 d'], ['month', '30 d'], ['quarter', '3 mo'], ['half', '6 mo'], ['year', '1 y'], ['all', 'All']];
@@ -582,7 +585,7 @@ const chart = (v, [id, title, unit, lines, top], large) => {
       h('ul', {}, rows.slice(0, count).map(([name, x]) => li(name === null ? 'var(--gone)' : colour(name), name === null ? tr('Host') : label(name, mode), x)), !all && rest.length > 0 && li('', tr`${rest.length} more`, sum(rest, x => x[1]))),
       all && rest.length > 0 && h('button', { class: 'rmore', 'data-k': 'all:' + id, on: { click: () => { every = true; point(cursor, true) } } }, tr`All (${rows.length})`),
       services.length > 0 && h('b', {}, tr('Services on the host')),
-      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('axiom-tick, mostly the cockpit') : name, x))),
+      services.length > 0 && h('ul', {}, services.map(([name, x]) => li('', name === 'axiom-tick' ? tr('axiom-tick, mostly the cockpit') : jobName(name), x))),
     ].filter(Boolean));
   };
   // Where the finger went down: a drag sideways lists the moment, scrolling does not.

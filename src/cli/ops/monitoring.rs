@@ -70,7 +70,6 @@ pub(in crate::cli) fn monitor_run(
         notify: &notifier,
         logger: &services.logger,
         zone: &clock.zone,
-        hostname: services.config.text("HOSTNAME").unwrap_or_default(),
         now: clock.now,
     }
     .step(false);
@@ -267,8 +266,8 @@ fn web(
         logger: &services.logger,
         history: history.as_ref(),
         settings: &settings,
-        hostname: services.config.text("HOSTNAME").unwrap_or_default(),
         now: clock.now,
+        hostname: services.config.text("HOSTNAME").unwrap_or_default(),
         zone: &clock.zone,
         fetch: &crate::web::fetch,
     })?;
