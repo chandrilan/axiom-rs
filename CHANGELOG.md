@@ -15,7 +15,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Changed
 - **Web:** "Resources" opens all services on the host with "All", and shows AXIOM's own feed unless "Show" is set to leave it out.
-- **Web:** the service "axiom-tick, mostly the cockpit" is called "AXIOM: schedule and web page".
+- **Web:** the service "axiom-tick, mostly the cockpit" is called "AXIOM: tick and web page".
 - **Web:** a scheduled job among the services on the host is called by its name, without the long number of its unit.
 - The night report ends with date, time and how long the night took; the host name is gone, and only a step that did not simply go well is listed.
 - **Web:** databases that do not answer share one line; on a phone a service takes two lines; the state and last scrub of a mirror stand with its pool only (V-763 to V-765).

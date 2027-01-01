@@ -73,11 +73,11 @@ impl Depth {
         }
     }
 
-    /// Data verification in the first week of January, April, July and
-    /// October, otherwise only the repository structure.
+    /// Data verification in the first week of January and July, otherwise
+    /// only the repository structure.
     #[must_use]
     pub fn for_date(date: jiff::civil::Date) -> Self {
-        if date.day() <= 7 && date.month() % 3 == 1 {
+        if date.day() <= 7 && date.month() % 6 == 1 {
             Self::Full
         } else {
             Self::Quick

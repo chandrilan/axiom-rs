@@ -103,8 +103,9 @@ fn date(text: &str) -> jiff::civil::Date {
 #[test]
 fn the_data_verification_runs_in_the_first_week_of_each_quarter() {
     assert_eq!(Depth::for_date(date("2026-01-07")), Depth::Full);
-    assert_eq!(Depth::for_date(date("2026-04-01")), Depth::Full);
-    assert_eq!(Depth::for_date(date("2026-10-05")), Depth::Full);
+    assert_eq!(Depth::for_date(date("2026-07-01")), Depth::Full);
+    assert_eq!(Depth::for_date(date("2026-04-01")), Depth::Quick);
+    assert_eq!(Depth::for_date(date("2026-10-05")), Depth::Quick);
     assert_eq!(Depth::for_date(date("2026-01-08")), Depth::Quick);
     assert_eq!(Depth::for_date(date("2026-02-03")), Depth::Quick);
     assert_eq!(Depth::for_date(date("2026-12-12")), Depth::Quick);

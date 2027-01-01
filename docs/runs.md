@@ -228,7 +228,7 @@ sequenceDiagram
 
 ## Borg check
 
-`axiom backup check`, Sundays. Normally **quick** (repository structure). In the first week of January, April, July and October **full**: all data is read and verified, which takes hours and postpones the night's repository steps. After a good check a restore sample is read from the archives. A check that cannot run is *deferred*, never a success.
+`axiom backup check`, Sundays. Normally **quick** (repository structure). In the first week of January and July **full**: all data is read and verified, which takes hours and postpones the night's repository steps. After a good check a restore sample is read from the archives. A check that cannot run is *deferred*, never a success.
 
 ## Self-update
 
