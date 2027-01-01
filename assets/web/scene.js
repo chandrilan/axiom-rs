@@ -220,7 +220,7 @@ const create = (box, o) => {
     // The titles are made anew each time: that of a mirror changes.
     const focused = active;
     heads.forEach(x => x.e.remove());
-    heads = tops.map(t => { const e = el(t.pick ? 'button' : 'span', t.pick ? 'head frame ' + (t.tone || 'good') : 'head', t.title); if (t.pick) { e.dataset.n = t.pick; e.addEventListener('click', () => o.pick(t.pick)) } labels.append(e); return { ...t, e } });
+    heads = tops.map(t => { const e = el(t.pick ? 'button' : 'span', t.pick ? 'head frame ' + (t.tone || 'good') : 'head', t.title); if (t.pick) e.dataset.n = t.pick; labels.append(e); return { ...t, e } });
     labels.querySelectorAll('.mark').forEach(e => e.remove());
     marks = nodes.map(n => { const e = o.label(n.n); e.className = 'mark node gone'; labels.append(e); return { n, e, show: null } });
     if (active) labels.querySelector(`[data-n="${CSS.escape(active)}"]`)?.focus({ preventScroll: true });

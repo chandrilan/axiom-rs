@@ -201,7 +201,7 @@ let scene = null, flat = calmed(), played = 0, lastPlayed = 0;
 // the page, twice per visit; a device that is too slow stays flat.
 let gone = false, tries = 0;
 const again = () => { if (gone && tries < 2 && view === 'live' && !document.hidden) { gone = false; tries++; flat = false; return true } return false };
-const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub));
+const nodeButton = n => h('button', { class: n.mirror ? 'node fork' : 'node', 'data-n': n.id, 'data-k': 'n:' + n.id }, h('span', { class: 'disc' }, symbol(n)), h('b', {}, n.name || nice(n.id)), h('em', {}, n.sub), h('i', { class: 'more' }, 'Details ›'));
 // Grey: stopped by a run, or the machine is about to go down.
 const away = n => !!n.containers && (AX.halting || !!AX.away?.has(n.inner || n.id));
 // The page is built once a minute, the stops come every second: they win.
@@ -298,7 +298,7 @@ const play = () => {
   played = D.at; const zero = D.at - 75, list = D.traffic.played.filter(r => r[0] > Math.max(lastPlayed, zero)); lastPlayed = Math.max(lastPlayed, ...list.map(r => r[0])); send(list, zero); (scene || plain).wake();
 };
 const tools = () => put('tools', scene && [['out', '−', 'Smaller'], ['in', '+', 'Larger'], ['home', '⟲', 'Whole map']].map(([k, t, l]) => h('button', { 'data-t': k, 'data-k': 't:' + k, title: tr(l), 'aria-label': tr(l) }, t)), document.fullscreenEnabled && h('button', { 'data-t': 'full', 'data-k': 't:full' }, document.fullscreenElement ? 'Leave full screen' : 'Full screen'));
-const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'), innerWidth <= 1180 && h('span', {}, 'Tap a service to mark it, tap it again for its details.'));
+const legend = () => put('legend', D.traffic && [tr(AX.streaming ? 'Every point is a request, a moment ago.' : 'Every point is a request, a good minute ago.'), ...Object.values(VER).map(v => h('span', {}, h('i', { css: { background: v[0] === 'Answered' ? 'var(--foam)' : v[1] } }), v[0])), !calm && D.databases.some(d => d.rate > 0) && h('span', {}, 'Points between a service and its database show how much it is asked, not single queries.')], scene && h('span', {}, 'Drag to turn, two fingers or the right button to move, double click to go near.'), innerWidth <= 1180 && h('span', {}, 'Tap a service to mark it, then tap “Details ›”.'));
 const drawMap = () => {
   const zones = ZONES.map(([z, title]) => [z, title, N.filter(n => n.zone === z)]).filter(z => z[2].length);
   if (space(zones)) { tools(); legend(); return paint() }
@@ -403,13 +403,13 @@ const panel = () => {
     n.containers?.length > 0 && h('ul', { class: 'conts' }, n.containers.map(c => h('li', { css: { '--s': `var(${STATE[away(n) ? 'down' : c.state][0]})` } }, h('i'), h('span', {}, c.name), h('small', {}, [tech ? c.image : c.version, away(n) ? tr('stopped') : c.status].filter(Boolean).join(', '))))));
 };
 const pick = (id, jump) => { sel = id; paint(); panel(); if (jump) go('live'); else if (innerWidth <= 1180) $('panel').scrollIntoView({ block: 'nearest' }) };
-// V-785: where the details stand below the map, a tap on the map only marks and
-// the map stays in view; a second tap goes to the details. Two quick taps are
-// the double click that goes near.
-let tapped = '', tappedAt = 0;
+// V-785: where the details stand below the map, a tap on a name only marks it
+// and the map stays in view. The marked one then says "Details ›", and a tap on
+// it leads there. Two quick taps are the double click that goes near.
+let tappedAt = 0;
 const tap = id => {
-  const now = Date.now(), again_ = tapped === id && sel === id && now - tappedAt > 400; tapped = id; tappedAt = now;
-  if (again_ && !document.fullscreenElement) pick(id); else { sel = id; paint(); panel() }
+  const now = Date.now(), on = sel === id && now - tappedAt > 400; tappedAt = now;
+  if (!on) { sel = id; paint(); panel() } else if (document.fullscreenElement && !$('panel').checkVisibility()) document.exitFullscreen().then(() => pick(id)); else pick(id);
 };
 
 // ---- traffic
@@ -921,7 +921,7 @@ const render = () => { startPage(); shape(); nights(); show() };
 try { hide = localStorage.getItem('axiom-hide') === '1'; cockpit = localStorage.getItem('axiom-cockpit') === '1' } catch { /* no storage */ }
 document.addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || !D) return; const d = b.dataset;
-  if (d.n) (b.closest('#map') ? tap : pick)(d.n); else if (d.t) tool(d.t); else if (d.go) pick(d.go, true); else if (d.svc !== undefined) { svc = d.svc; months() } else if (d.y) { layer = d.y; paint() }
+  if (d.n) (b.closest('#map') && !b.matches('.head') ? tap : pick)(d.n); else if (d.t) tool(d.t); else if (d.go) pick(d.go, true); else if (d.svc !== undefined) { svc = d.svc; months() } else if (d.y) { layer = d.y; paint() }
   else if (d.w) { if (d.w === 'clear') F = {}; else if (d.w === 'cockpit') { cockpit = !cockpit; keep('axiom-cockpit', cockpit ? '1' : ''); if (!cockpit) { if (F.s === 'cockpit') F = {}; if (svc === 'cockpit') svc = '' } for (const f of extra.cockpit || []) f(); history_() } else if (d.w === 'hide') { hide = !hide; keep('axiom-hide', hide ? '1' : ''); if (hide && F.src === 'server') F = {} } else win = d.w; traffic() }
   else if (d.f) { const i = d.f.indexOf(':'), k = d.f.slice(0, i), v = d.f.slice(i + 1); F = { ...F, [k]: F[k] === v ? '' : v, ip: '' }; traffic() }
   else if (d.ip) { F = { src: 'scanner', ip: d.ip }; win = 'day'; traffic(); $('tail').scrollIntoView({ block: 'center' }) }

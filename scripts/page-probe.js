@@ -57,15 +57,19 @@
     const finger = (kind, x) => name.dispatchEvent(new win.PointerEvent(kind, { pointerId: 1, pointerType: 'touch', clientX: x, clientY: 300, bubbles: true }));
     finger('pointerdown', 100); finger('pointermove', 130); finger('pointermove', 190); finger('pointerup', 190);
     name.dispatchEvent(new win.MouseEvent('click', { detail: 1, bubbles: true }));
-    await wait(1000);
+    // On a busy machine the next picture can take a while.
+    for (let i = 0; i < 100 && name.style.transform === before; i++) await wait(100);
     if (name.style.transform === before) bad.push('a drag that begins on a name does not turn the map');
-    if (name.getAttribute('aria-pressed') === 'true') bad.push('the end of a drag counts as a click');
+    if (box.querySelector(`.labels .mark[data-n="${name.dataset.n}"]`).getAttribute('aria-pressed') === 'true') bad.push('the end of a drag counts as a click');
     // On a narrow page a tap leaves the map in view, the next one goes to the details (V-785).
-    const tap = async () => { finger('pointerdown', 100); finger('pointerup', 100); name.click(); await wait(600) };
+    // New data makes the names anew.
+    const own = () => box.querySelector(`.labels .mark[data-n="${name.dataset.n}"]`);
+    const tap = async () => { own().click(); await wait(600) };
     // Without a screen a smooth scroll does not get on.
     doc.documentElement.style.scrollBehavior = 'auto';
     win.scrollTo(0, 0); await tap();
-    if (name.getAttribute('aria-pressed') !== 'true') bad.push('a tap does not mark the service');
+    if (own().getAttribute('aria-pressed') !== 'true') bad.push('a tap does not mark the service');
+    if (!own().querySelector('.more').checkVisibility()) bad.push('the marked service does not show the way to its details');
     if (win.scrollY) bad.push('a tap on the map scrolls away from it');
     await tap();
     if (!win.scrollY) bad.push('a second tap does not lead to the details');

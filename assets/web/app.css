@@ -261,6 +261,9 @@ pre.behind{font-size:.75rem;white-space:pre-wrap;word-break:break-all;max-height
 /* A finger that lands on a name of the map turns, zooms and scrolls as beside it; the names are easier to hit than they look. */
 .labels .node,.labels button.head{touch-action:pan-y}#stage:fullscreen .labels :is(.node,button.head){touch-action:none}
 .labels.narrow .node::after{content:'';position:absolute;inset:-5px 0}
+/* Where the details stand below the map, the marked service leads to them. */
+.node .more{display:none;font-style:normal;font-weight:600;font-size:13px;text-decoration:underline;text-underline-offset:2px}
+@media(max-width:1180px){.node[aria-pressed=true] .more{display:block}.labels .node .more{grid-column:2}.labels.narrow .node[aria-pressed=true] .more{font-size:13px;padding:5px 0 4px}}
 /* A row of choices below a text keeps its distance. */
 p:not(:empty)+.chips{margin-top:12px}
 #rebootat{height:44px;padding:0 12px;background:var(--deep);border:1px solid var(--line);border-radius:999px}
