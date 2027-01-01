@@ -77,7 +77,7 @@ let tail = null;
 const shut = () => { tail?.close(); tail = null };
 const show = name => {
   shut(); const box = $('logtext'); $('logh').textContent = name; box.textContent = tr('One moment.');
-  put('logprocs');
+  put('logprocs'); $('logcopy').textContent = tr('Copy');
   $('logdlg').showModal();
   tail = new EventSource('/gate/live/stream?logs=' + encodeURIComponent(name));
   tail.addEventListener('log', e => { const said = JSON.parse(e.data).t; const low = box.scrollHeight - box.scrollTop - box.clientHeight < 40 || box.dataset.of !== name; box.textContent = said || tr('No lines.'); box.dataset.of = name; if (low) box.scrollTop = box.scrollHeight });
@@ -86,6 +86,11 @@ const show = name => {
   delete box.dataset.of;
 };
 document.addEventListener('click', e => { const name = e.target.closest?.('[data-log]')?.dataset.log; if (name) show(name) });
+// Everything the window shows, programs first, for pasting elsewhere.
+$('logcopy').addEventListener('click', async () => {
+  const text = [$('logh').textContent, [...$('logprocs').querySelectorAll('li')].map(li => [...li.children].map(c => c.textContent).join('  ')).join('\n'), $('logtext').textContent].filter(Boolean).join('\n\n');
+  try { await navigator.clipboard.writeText(text); $('logcopy').textContent = tr('Copied') } catch { $('logcopy').textContent = tr('Not copied') }
+});
 $('logshut').addEventListener('click', () => $('logdlg').close());
 $('logdlg').addEventListener('close', shut);
 }

@@ -4,6 +4,15 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Before the update
+- Nothing to do.
+
+### Changed
+- **Web:** "Programs and logs" of a container has a button that copies all it shows. (V-755)
+
+### Fixed
+- **Web:** "Read and written" on the storage page shows disks with Btrfs again; their device was looked up by a number no disk has, so they were missing.
+
 ## 0.61.0 (2027-01-01)
 
 ### Before the update

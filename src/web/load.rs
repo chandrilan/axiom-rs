@@ -24,22 +24,28 @@ fn text(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
 }
 
-/// The device (`8:0`) behind every mount of AXIOM; of a partition its disk,
-/// because a cgroup counts only whole disks.
+/// The devices (`8:0`) behind every mount of AXIOM; of a partition its disk,
+/// because a cgroup counts only whole disks. A Btrfs names no device in the
+/// table of mounts by its number and may lie on several, so they are found as
+/// for the curves (V-424).
 fn devices(env: &Env<'_>) -> Vec<(&'static str, String)> {
     let root = env.paths.root();
-    let mounts = text(&root.join("proc/self/mountinfo"));
     let mut wanted = vec![("system", "/".to_owned())];
     let shown = |path: &Path| format!("/{}", path.strip_prefix(root).unwrap_or(path).display());
     wanted.extend(env.paths.data_mount().map(|m| ("data", shown(&m))));
     wanted.push(("backup", shown(&env.paths.backup_mount())));
-    wanted
+    let table = text(&root.join("proc/diskstats"));
+    let number = |name: &str| {
+        table.lines().find_map(|line| {
+            let f: Vec<&str> = line.split_whitespace().collect();
+            (f.get(2) == Some(&name)).then(|| format!("{}:{}", f[0], f[1]))
+        })
+    };
+    let mut found: Vec<(&'static str, String)> = super::sample::volumes(root, &wanted)
         .into_iter()
-        .filter_map(|(id, mount)| {
-            let device = mounts.lines().rev().find_map(|line| {
-                let fields: Vec<&str> = line.split(' ').collect();
-                (*fields.get(4)? == mount).then(|| fields[2].to_owned())
-            })?;
+        .flat_map(|(id, _, members)| members.into_iter().map(move |m| (id, m)))
+        .filter_map(|(id, member)| {
+            let device = number(&member)?;
             let place = root.join("sys/dev/block").join(&device);
             let whole = place.join("partition").exists().then(|| {
                 let disk = fs::canonicalize(&place).ok()?;
@@ -47,7 +53,11 @@ fn devices(env: &Env<'_>) -> Vec<(&'static str, String)> {
             });
             Some((id, whole.flatten().unwrap_or(device)))
         })
-        .collect()
+        .collect();
+    // Two partitions of one disk are that disk once.
+    found.sort();
+    found.dedup();
+    found
 }
 
 /// `8:0 rbytes=1 wbytes=2 rios=3 …`
@@ -76,7 +86,8 @@ fn counters(env: &Env<'_>, found: &Found) -> BTreeMap<String, Pair> {
         for (id, _) in devices.iter().filter(|(_, d)| *d == device) {
             if let (Ok(read), Ok(written)) = (f[5].parse::<u64>(), f[9].parse::<u64>()) {
                 // Sectors of 512 bytes, whatever the disk uses.
-                list.insert(format!("{id}/"), (read * 512, written * 512));
+                let sum: &mut Pair = list.entry(format!("{id}/")).or_default();
+                *sum = (sum.0 + read * 512, sum.1 + written * 512);
             }
         }
     }
@@ -88,7 +99,8 @@ fn counters(env: &Env<'_>, found: &Found) -> BTreeMap<String, Pair> {
         let stat = text(&root.join("sys/fs/cgroup").join(group).join("io.stat"));
         for (id, device) in &devices {
             if let Some(pair) = cgroup(&stat, device) {
-                list.insert(format!("{id}/{name}"), pair);
+                let sum: &mut Pair = list.entry(format!("{id}/{name}")).or_default();
+                *sum = (sum.0 + pair.0, sum.1 + pair.1);
             }
         }
     }
@@ -242,10 +254,7 @@ mod tests {
             b.dir.path().join("sys/dev/block/8:2"),
         )
         .unwrap();
-        b.write(
-            "proc/self/mountinfo",
-            "22 1 8:2 / / rw - ext4 /dev/sda2 rw\n",
-        );
+        b.write("proc/mounts", "/dev/sda2 / btrfs rw 0 0\n");
         b.write("proc/7/cgroup", "0::/system.slice/docker-abc.scope\n");
         let stacks = super::super::stacks::parse(
             &json!({"Names": "app", "State": "running", "Status": "Up", "Image": "x", "Networks": "a",

@@ -327,7 +327,7 @@ pub(super) fn disks(root: &Path) -> BTreeMap<String, u64> {
 
 /// The volumes of the server that are mounted: the name the page knows them
 /// by, the mount point and the disks or partitions below (V-424).
-fn volumes(
+pub(super) fn volumes(
     root: &Path,
     mounts: &[(&'static str, String)],
 ) -> Vec<(&'static str, String, Vec<String>)> {

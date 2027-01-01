@@ -45,6 +45,7 @@ If the run is interrupted (signal, crash, power cut), the run marker `active-run
 | What happened? | `axiom history show --days 1` (filters: `--month`, `--kind`, `--grep`) |
 | How large is the archive? | `axiom history status` |
 | The monthly report names a disk far fuller than it is (up to 0.60.2) | It took the last night of the past month; from the next version it says how full the disk is today, with its date. A night without a measurement is made up by the monitor |
+| "Read and written" on the storage page shows only the backup disk (up to 0.61.0) | A Btrfs was not recognised; fixed in the next version. The curves under "Resources" were right |
 | The days until a disk is full do not fit what is used now | The Storage page counts what is used now as the newest measurement. Alerts, mail and the monthly report count the nights. |
 | The disk forecast is off after a large clean-up | `sudo axiom history forecast-skip system` (or `data`, `backup`, `pi`) lists the changes; the same with a date, such as `forecast-skip system 2026-12-30`, leaves that one out, `--undo` takes it back. Everything else counts. To start anew instead, `history forecast-reset`: only newer measurements count, the chart keeps everything. A number shows after 2 days, a message after 7 (on the Pi's disk, which only the forecast watches, too) |
 | Which state files are there? | `axiom status --state` |
