@@ -24,7 +24,6 @@ What no row below says. Delete an entry when it is done or decided.
 | V-766 | Change | Nightly report | "Still open" names only findings that are new since the last report; older ones become one line with their number. | Operator 2027-01-02: the night message holds too much of it. Class of the fix for dismissed findings: a reminder that repeats unchanged is no news. | proposed |
 | V-767 | New | Web / Resources | Every process of the server with its real path, what it takes of the chart looked at, nothing left out; arguments are never shown. | Operator 2027-01-02. | approved |
 | V-768 | Change | Web / Resources | The processor time of writing the cockpit page is its own line, apart from the schedule (both run in the unit of the timer). | Operator 2027-01-02 asked why they are one. | proposed |
-| V-769 | Change | Borg check | Read all data once a year (first week of January) instead of every quarter. | Operator 2027-01-02: it takes long; the scrub already finds rot on the disk. | proposed |
 
 ## Rejected
 
