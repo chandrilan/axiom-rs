@@ -34,6 +34,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ### Internal
 - The page check also checks the translation of the explanations of "Host".
 - The page check answers as an open second lock with invented values and once more as a closed one; a question repeated without end fails it (V-775).
+- The disk test "beside a backup defrag waits" looks for the words the program says today; it failed although defrag waited.
 
 ## 0.68.1 (2027-01-01)
 

@@ -387,7 +387,7 @@ SH
   # A backup that runs: defrag waits for it.
   touch /run/hold-borg; axiom backup run >/run/backup 2>&1 & backup=$!
   until_true 240 test -e /run/backed-up || { bad "no backup"; sed 's/^/NOTE /' /run/backup; }
-  axiom storage defrag >/run/waits 2>&1; check "beside a backup defrag waits" grep -q "storage defrag: not now" /run/waits
+  axiom storage defrag >/run/waits 2>&1; check "beside a backup defrag waits" grep -q "storage-defrag: not now" /run/waits
   rm /run/hold-borg; wait $backup; check "the backup succeeds" test $? = 0; tail -n 5 /run/backup | sed 's/^/NOTE /'
   # A defrag that runs when a backup starts: it ends its folder, then stops.
   rm -f /run/backed-up; touch /run/hold-defrag /run/hold-borg

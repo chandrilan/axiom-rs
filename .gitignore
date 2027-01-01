@@ -4,3 +4,4 @@ dist-notes.md
 mutants.out*/
 # screenshots of a session do not belong in the root (V-471)
 /v-*.png
+__pycache__/
