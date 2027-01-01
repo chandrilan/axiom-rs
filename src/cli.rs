@@ -56,16 +56,16 @@ pub fn run(
         seen: Vec::new(),
     };
     let code = if let Some((job, reason)) = waits(args, paths, owner) {
-            let _ = writeln!(out, "{job}: not now, {reason}.");
-            0
-        } else {
-            if owner == OwnerCheck::Root
-                && let Some(job) = going_on(args)
-            {
-                crate::defer::begin(paths, &job, clock.now);
-            }
-            dispatch(args, paths, owner, clock, out, &mut tee)
-        };
+        let _ = writeln!(out, "{job}: not now, {reason}.");
+        0
+    } else {
+        if owner == OwnerCheck::Root
+            && let Some(job) = going_on(args)
+        {
+            crate::defer::begin(paths, &job, clock.now);
+        }
+        dispatch(args, paths, owner, clock, out, &mut tee)
+    };
     let mut told = crate::notify::reports_received() > received_before;
     let scheduled = std::env::var_os("AXIOM_TICK_JOB");
     if code == crate::error::BUSY {
