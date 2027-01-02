@@ -569,6 +569,38 @@ impl Pi<'_> {
         }
     }
 
+    /// Bytes and files that the newest snapshot does not have as they are
+    /// now; `None` without a snapshot.
+    fn brought(&self) -> Option<(u64, u64)> {
+        let (all, _) = self.valid_snapshots();
+        let last = self.snapshots_dir().join(&all.last()?.name);
+        let mut folders = vec![PathBuf::new()];
+        let (mut bytes, mut files) = (0_u64, 0_u64);
+        while let Some(folder) = folders.pop() {
+            let entries = std::fs::read_dir(self.backup_dir().join(&folder)).ok()?;
+            for entry in entries.filter_map(Result::ok) {
+                let name = folder.join(entry.file_name());
+                let Ok(new) = entry.metadata() else { continue };
+                if new.is_dir() {
+                    folders.push(name);
+                    continue;
+                }
+                // The manifest is written for every fetch.
+                if !new.is_file() || name == Path::new(MANIFEST) {
+                    continue;
+                }
+                let same = std::fs::symlink_metadata(last.join(&name)).is_ok_and(|old| {
+                    old.len() == new.len() && old.modified().ok() == new.modified().ok()
+                });
+                if !same {
+                    bytes = bytes.saturating_add(new.len());
+                    files += 1;
+                }
+            }
+        }
+        Some((bytes, files))
+    }
+
     fn fetched_stamp_file(&self) -> PathBuf {
         self.at("var/lib/offsite-pull/last-backup")
     }
@@ -1173,6 +1205,13 @@ impl Pi<'_> {
                 return 0;
             }
             Err(failure) => return failed(&self.make_room(failure)),
+        };
+        // I-7: rsync counts only this session; a fetch that was paused or
+        // broke off before brought the rest. Against the last snapshot all
+        // of it shows.
+        let (bytes, files) = match self.brought() {
+            Some((b, f)) => (bytes.max(Some(b)), files.max(Some(f))),
+            None => (bytes, files),
         };
         let amount = match (bytes, files) {
             (Some(bytes), Some(files)) => format!("{} in {files} file(s)", iec(bytes)),

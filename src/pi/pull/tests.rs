@@ -916,6 +916,20 @@ fn a_session_paused_by_the_server_ends_quietly_without_a_snapshot() {
 }
 
 #[test]
+fn what_a_paused_session_brought_counts_too() {
+    // I-7: rsync names only its own session.
+    let rig = rig();
+    assert_eq!(rig.pull(), 0);
+    // Brought by a session that was paused: rsync says nothing of it.
+    let data = rig.sim.mount().join("@backup/nextcloud-aio/borg/data");
+    std::fs::write(data.join("1"), vec![0_u8; 3_000_000]).unwrap();
+    assert_eq!(rig.pull(), 0);
+    let told = rig.sim.told.lock().unwrap().clone();
+    let last = told.last().unwrap();
+    assert!(!last.contains("bytes=1572864"), "{last}");
+}
+
+#[test]
 fn a_server_that_is_occupied_ends_the_pull_quietly_and_counts_nothing() {
     for text in [
         "axiom: offsite transfer refused: another offsite session is already active.\n",

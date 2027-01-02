@@ -144,6 +144,9 @@ fn common(path: &Path) -> bool {
 /// Which service claims which folder.
 fn claims(env: &Env<'_>, found: &Found, containers: &[Known]) -> Vec<Claim> {
     let root = fs::canonicalize(env.paths.root()).unwrap_or_else(|_| env.paths.root().to_owned());
+    // I-8: what lies on the backup disk is a copy, not the space of a
+    // service; a helper that mounts it for a while does not own it.
+    let copies = shown(&root, &env.paths.backup_mount());
     let mut list: Vec<Claim> = Vec::new();
     let mut claim = |path: &Path, stack: &str, tie: Tie, store: bool| {
         // Links are followed, so that one folder has one name.
@@ -151,7 +154,7 @@ fn claims(env: &Env<'_>, found: &Found, containers: &[Known]) -> Vec<Claim> {
             return;
         };
         let real = shown(&root, &path);
-        if path.is_dir() && !common(&real) {
+        if path.is_dir() && !common(&real) && !real.starts_with(&copies) {
             list.push(Claim {
                 path: real,
                 stack: stack.to_owned(),
@@ -1463,6 +1466,44 @@ mod tests {
         assert_eq!(of("/srv/media"), "sonarr");
         assert_eq!(of("/srv/media/up"), "sonarr,sync");
         assert_eq!(of("/opt/x/app/log"), "app");
+    }
+
+    #[test]
+    fn nothing_on_the_backup_disk_belongs_to_a_service() {
+        // I-8: a helper of AIO mounts the backup disk while it runs.
+        let b = Bench::new();
+        let copies = b.paths.backup_mount().join("server-backup");
+        fs::create_dir_all(&copies).unwrap();
+        let shown = shown(b.paths.root(), &copies);
+        let found = Found {
+            stacks: stacks::parse(
+                &json!({"Names": "helper", "State": "running", "Status": "Up", "Image": "x",
+                    "Networks": "a", "Labels": "com.docker.compose.project=cloud"})
+                .to_string(),
+            )
+            .unwrap(),
+            ..Found::default()
+        };
+        let containers = [Known {
+            name: "helper".to_owned(),
+            image: "x".to_owned(),
+            written: 0,
+            log: PathBuf::new(),
+            mounts: vec![(shown, true)],
+        }];
+        let (zone, settings) = (jiff::tz::TimeZone::UTC, super::super::Settings::default());
+        let env = Env {
+            paths: &b.paths,
+            runner: b.runner.as_ref(),
+            logger: &b.logger,
+            history: None,
+            settings: &settings,
+            hostname: "",
+            now: 100 * DAY,
+            zone: &zone,
+            fetch: &|_, _| Ok(()),
+        };
+        assert!(claims(&env, &found, &containers).is_empty());
     }
 
     /// A night as 0.15.0 kept it, with names below the main folders.
