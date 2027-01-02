@@ -217,7 +217,11 @@ fn claims(env: &Env<'_>, found: &Found, containers: &[Known]) -> Vec<Claim> {
 /// after none of them is a row of its own (V-446): counted for the one that
 /// writes, `samba` would hide inside another service. Gives name, users and
 /// path of each, and takes their claims away.
-fn shares(claims: &mut Vec<Claim>, data: Option<&Path>) -> Vec<(String, Vec<String>, PathBuf)> {
+fn shares(
+    claims: &mut Vec<Claim>,
+    data: Option<&Path>,
+    before: &BTreeSet<PathBuf>,
+) -> Vec<(String, Vec<String>, PathBuf)> {
     let Some(data) = data else {
         return Vec::new();
     };
@@ -225,6 +229,14 @@ fn shares(claims: &mut Vec<Claim>, data: Option<&Path>) -> Vec<(String, Vec<Stri
         .iter()
         .filter(|c| c.path.starts_with(data) && c.path != data)
         .map(|c| c.path.clone())
+        // I-8: a container may be gone while the space is measured; what
+        // was a shared folder stays one while somebody still uses it.
+        .chain(
+            before
+                .iter()
+                .filter(|p| claims.iter().any(|c| c.path.starts_with(p)))
+                .cloned(),
+        )
         .collect();
     let mut found: Vec<(String, Vec<String>, PathBuf)> = Vec::new();
     // A parent comes before its folders.
@@ -245,7 +257,7 @@ fn shares(claims: &mut Vec<Claim>, data: Option<&Path>) -> Vec<(String, Vec<Stri
             let u = u.to_lowercase();
             lower.contains(&u) || u.contains(&lower)
         });
-        if users.len() < 2 || own {
+        if own || users.len() < 2 && !before.contains(&path) {
             continue;
         }
         let users = users.into_iter().map(str::to_owned).collect();
@@ -626,6 +638,17 @@ fn docker(env: &Env<'_>, args: &[&str]) -> Result<String> {
     }
 }
 
+/// The folders that were rows of their own the last time (I-8).
+fn shared_before(store: &Store) -> BTreeSet<PathBuf> {
+    night(store, 0, i64::MAX, true).map_or_else(BTreeSet::new, |n| {
+        n.areas
+            .iter()
+            .filter(|(_, users, _, _)| users.len() == 1 && n.shares.contains_key(&users[0]))
+            .map(|(path, _, _, _)| PathBuf::from(path))
+            .collect()
+    })
+}
+
 /// Service and kind → bytes: images (shared ones in equal parts) and what the
 /// containers wrote themselves, with their logs.
 fn own(
@@ -833,7 +856,7 @@ pub fn measure(env: &Env<'_>, store: &Store) -> Result<()> {
     let mut claimed = claims(env, &found, &containers);
     let root = env.paths.root();
     let data = env.paths.data_mount().map(|m| shown(root, &m));
-    let shared = shares(&mut claimed, data.as_deref());
+    let shared = shares(&mut claimed, data.as_deref(), &shared_before(store));
     let areas = areas(&claimed);
     let open = rules(env, root, &shared);
     env.logger.info("Space 2 of 3: the folders of every disk.");
@@ -1627,12 +1650,19 @@ mod tests {
             claim("/opt/x/logs", "a", Tie::Writes),
             claim("/opt/x/logs", "b", Tie::Reads),
         ];
-        let found = shares(&mut claims, Some(Path::new("/mnt/data")));
+        let mut gone = vec![claim("/mnt/data/samba/films", "jellyfin", Tie::Reads)];
+        let found = shares(&mut claims, Some(Path::new("/mnt/data")), &BTreeSet::new());
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].0, "samba");
         assert_eq!(found[0].1, ["cloud", "jellyfin"]);
         let owners: Vec<&str> = claims.iter().map(|c| c.stack.as_str()).collect();
         assert_eq!(owners, ["immich", "cloud", "a", "b", "samba"]);
+        // I-8: one of its users is gone at the next measurement.
+        let before = [PathBuf::from("/mnt/data/samba")].into();
+        let again = shares(&mut gone, Some(Path::new("/mnt/data")), &before);
+        assert_eq!(again[0].0, "samba");
+        assert_eq!(gone.len(), 1);
+        assert_eq!(gone[0].stack, "samba");
     }
 
     #[test]

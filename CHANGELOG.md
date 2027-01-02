@@ -14,6 +14,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** what is not new in the last fetch of the Pi is named as an assumption.
 - **Pi:** what a fetch brought is counted against the last snapshot, so a fetch that was paused counts whole, not only its last session.
 - **Web:** nothing on the backup disk counts as the space of a service; a helper of AIO that mounted it while the space was measured made a night show 1 TB more for Nextcloud and the next 1 TB less.
+- **Web:** a shared folder stays a row of its own while one of its services is gone at the moment of the measurement, instead of moving to another service for a night.
 - **Web:** under the copies, each one has its date and time; under "Who uses the space", services with a bar too short to read name their parts as numbers; under "Read and written", "System and AXIOM" is explained as what could be given to no service.
 - **Nightly:** the restart no longer leaves its step recorded as failed with status 143.
 - **Web:** the card of a running night showed "Services offline 0 s" and no running bar: the live state gave the start of the backup as the start of its current phase; the running bar now also pulses.
