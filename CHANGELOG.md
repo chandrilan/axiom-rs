@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.71.0 (2027-01-02)
+
+### Before the update
+- Nothing to do.
+
 ### Changed
 - **Web:** in the card of a running night the bars mean time: one scale for all, the full width being the whole night, each part where it happened and as long as it took, with a mark at what is usual (V-750).
 - **Updates:** projects the backup does not stop get their new image while the others start again, and are checked with them, so every restart of the night lies in one window; in the cockpit the row "Container updates" is gone (V-752).
