@@ -35,7 +35,7 @@ AX.on('backup', D => {
   $('conote').textContent = !known ? tr('Sizes and times come with the next backup.') : (measured ? tr`Reading back is estimated at ${size(rate)} per second, as fast as the full check of ${date(measured)} read the repository.` : tr`Reading back is estimated at ${size(rate)} per second, an assumption until the first full check measures it.`) + ' ' + tr('Installing the system and starting the services come on top.');
   const node = s => s.stack && AX.ui.nodes().find(n => n.id === s.stack), down = s => { const n = node(s); return n && AX.ui.state(n) === 'down' };
   const title = (s, text) => node(s) ? h('button', { 'data-go': s.stack, 'data-k': 'co:' + s.stack }, text) : h('span', {}, text);
-  const step = (t, what) => h('span', { class: t ? D.at - t > OLD ? 'old' : '' : 'none', title: t && stamp(t) }, h('i'), what, h('b', {}, t ? long(D.at - t) : tr('none yet')));
+  const step = (t, what) => h('span', { class: t ? D.at - t > OLD ? 'old' : '' : 'none', title: t && stamp(t) }, h('i'), what, h('b', {}, t ? long(D.at - t) : tr('none yet')), t && h('small', {}, stamp(t)));
   // Only a service that differs from its archive says so.
   const odd = s => s.empty?.length ? tr('empty') : !s.borg ? tr('none yet') : D.at - s.borg > OLD ? tr`${long(D.at - s.borg)} old` : D.copy.at && !s.pi ? tr('not in the second copy') : down(s) ? tr('stopped') : '';
   const figure = (label, value, note) => h('div', {}, h('dt', {}, label), h('dd', {}, value, note && h('small', {}, note)));

@@ -12,6 +12,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ### Fixed
 - **Web:** what is not new in the last fetch of the Pi is named as an assumption.
+- **Web:** under the copies, each one has its date and time; under "Who uses the space", services with a bar too short to read name their parts as numbers; under "Read and written", "System and AXIOM" is explained as what could be given to no service.
 - **Nightly:** the restart no longer leaves its step recorded as failed with status 143.
 - **Web:** the card of a running night showed "Services offline 0 s" and no running bar: the live state gave the start of the backup as the start of its current phase; the running bar now also pulses.
 
