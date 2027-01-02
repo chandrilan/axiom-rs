@@ -59,7 +59,7 @@ class Lock:
         return [at, *(1 + n % 5 for n in range(len(self.columns))),
                 {"matrix": [1] * len(self.each), "@docker": [1] * 6}]
 
-    def answer(self, path, query):
+    def answer(self, path, query, night=False):
         """Kind and text of the answer; None if the path is unknown."""
         now = int(time.time())
         number = lambda key: int(float(query.get(key, 0)))
@@ -76,12 +76,12 @@ class Lock:
             found = {"rows": [[now - 60, "browser", "anna", "203.0.113.9", "ok", "matrix", "/api", 200,
                                12, "Firefox", "DE", 900]], "next": None}
         elif path == "stream":
-            return "text/event-stream", self.stream(query, now)
+            return "text/event-stream", self.stream(query, now, night)
         else:
             return None
         return "application/json", json.dumps(found)
 
-    def stream(self, query, now):
+    def stream(self, query, now, night):
         events = []
         if query.get("logs"):
             for name in query["logs"].split(","):
@@ -92,7 +92,13 @@ class Lock:
         else:
             events.append(("requests", [[now * 1000, now - 1, "browser", "anna", "203.0.113.9", "ok", "matrix",
                                          "/api", 200, 12, "Firefox", "DE", 900, "anna"]]))
-            events.append(("state", {"at": now, "sec": self.second(now), "jobs": [], "locks": [], "waits": [],
+            # V-748: a night that runs: the images are loaded, the backup is
+            # on its way; the card has to draw it.
+            run = {"name": "nightly", "live": True, "start": now - 600,
+                     "steps": [["pull", now - 600, now - 480, 0], ["backup", now - 480, None, None]]}
+            events.append(("state", {"at": now, "sec": self.second(now), "jobs": [run] if night else [], "locks": [], "waits": [],
+                                     "phases": [[now - 470, "stopping-services"], [now - 300, "borg-create"]] if night else [],
+                                     "stops": [[now - 460, "stop"], [now - 320, "start"]] if night else [],
                                      "away": []}))
         # It ends here; the browser comes back long after the page was looked at.
         return "retry: 9000000\n\n" + "".join(
@@ -139,7 +145,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         elif self.path.startswith("/gate/live/"):
             asked = urllib.parse.urlsplit(self.path)
             query = dict(urllib.parse.parse_qsl(asked.query))
-            self.say(200, *(self.lock.answer(asked.path.removeprefix("/gate/live/"), query)
+            self.say(200, *(self.lock.answer(asked.path.removeprefix("/gate/live/"), query, "night=1" in self.headers.get("Cookie", ""))
                             or ("text/plain", "")))
         else:
             if self.path.startswith("/gate/"):
@@ -164,7 +170,7 @@ def look(chrome, port, page, closed=False):
     with tempfile.TemporaryDirectory() as profile:
         done = subprocess.run(
             [chrome, "--headless=new", "--no-sandbox", "--disable-gpu", "--no-first-run",
-             "--enable-logging=stderr", f"--virtual-time-budget={60000 if 'press=' in path else 20000 if 'view=live' in path else 8000}", f"--window-size={size}",
+             "--enable-logging=stderr", f"--virtual-time-budget={60000 if 'press=' in path else 40000 if 'view=live' in path else 8000}", f"--window-size={size}",
              f"--lang={lang}", f"--user-data-dir={profile}", "--dump-dom",
              f"http://127.0.0.1:{port}/{path}"],
             capture_output=True, text=True, timeout=60, check=False)
@@ -232,6 +238,7 @@ def main():
         (f"index.html#{view}", size, lang)
         for view in views for size, lang in [("1400,1000", "en"), ("500,900", "en")]]
     pages += [(f"probe.html?view={view}", "500,900", "de") for view in views]
+    pages += [("probe.html?view=live&night=1", "500,900", "de")]
     pages += [(f"probe.html?view={view}&press={width}", f"{max(width + 40, 500)},900", "en")
               for view in views for width in (1400, 390)]
     shut = [(f"index.html#{view}", "1400,1000", "en") for view in views]

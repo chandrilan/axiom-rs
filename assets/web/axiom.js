@@ -139,6 +139,24 @@ const stepsOf = j => {
   // V-572: a snapshot of the system that takes no time gets no row.
   return done.flatMap(parted).filter(x => x.name !== 'snapshot' || x.code || x.usual === null || x.usual > 60);
 };
+// V-750: the rows of a run on one scale, the full width being the whole run:
+// a bar stands where the step was and is as long as it took, a mark shows
+// what is usual; what has not begun follows the one before.
+const timeline = (steps, start, at) => {
+  let cursor = start;
+  const list = steps.map(x => {
+    const a = x.a ?? cursor, b = x.a ? x.b ?? at : a;
+    cursor = Math.max(cursor, x.b ?? Math.max(b, a + (x.usual || 0)));
+    return { x, a, b };
+  });
+  const whole = Math.max(1, cursor - start), part = t => Math.max(0, Math.min(1, t / whole)) * 100 + '%';
+  return list.map(({ x, a, b }) => {
+    const left = part(a - start), anim = -(Date.now() % 1600) + 'ms';
+    return h('div', { class: 'track' },
+      x.a ? h('i', { css: { left, width: part(b - a), animationDelay: anim } }) : x.usual > 0 && h('i', { class: 'ghost', css: { left, width: part(x.usual) } }),
+      x.usual > 0 && h('u', { css: { left: part(a + x.usual - start) } }));
+  });
+};
 const rest = (j, steps) => {
   if (j.name !== 'nightly') { const u = usual(STEP[j.name] || j.name) ?? D().jobs.find(x => x.name === j.name)?.usual; return u ? Math.max(0, u - (now() - j.start)) : null }
   if (!steps.length || steps.every(x => x.usual === null)) return null;
@@ -158,7 +176,8 @@ const run = () => {
     const night = last && boot - last[4] < 3600 ? D().nights.filter(n => n[0] === last[0]).map(([, name, code, a, b]) => [name, a, b, code]) : [];
     text('runh', tr(missing.length ? 'Coming back after the restart' : 'Back after the restart'));
     text('runs', [tr`Restarted at ${clock(boot)}`, night.length ? tr('The night before it:') : ''].filter(Boolean).join('. '));
-    put('runsteps', night.length ? stepsOf({ name: 'nightly', steps: night }).map(x => h('li', { class: x.code ? 'bad' : 'done' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, h('i', { css: { left: 0, width: '100%' } })), h('span', {}, x.code ? tr('failed') : x.a && x.b ? exact(x.b - x.a) : ''), h('small', {}, ''))) : []);
+    const rows = night.length ? stepsOf({ name: 'nightly', steps: night }) : [], bars = timeline(rows, Math.min(...rows.map(x => x.a).filter(Boolean)), boot);
+    put('runsteps', rows.map((x, i) => h('li', { class: x.code ? 'bad' : 'done' }, h('span', {}, STEPS[x.name] || x.name), bars[i], h('span', {}, x.code ? tr('failed') : x.a && x.b ? exact(x.b - x.a) : ''), h('small', {}, ''))));
     put('runfacts'); text('runaway', missing.length ? tr`Not running yet: ${missing.join(', ')}.` : tr('Every service runs.'));
     $('runclose').hidden = false; $('runclose').dataset.seen = 'boot' + boot;
   }
@@ -168,7 +187,8 @@ const run = () => {
     const cur = steps.find(x => x.a && !x.b), phase = S.phase && PHASE[S.phase];
     text('runs', j ? [tr`for ${exact(now() - j.start)}`, phase && tr(phase), left !== null && (left > 0 ? tr`by the usual times done at about ${clock(now() + left)}` : tr('longer than usual'))].filter(Boolean).join(', ')
       : [tr`${clock(e.start)} to ${clock(e.end)}, ${exact(e.end - e.start)}`, bad.length ? tr`failed: ${bad.map(x => tr(STEPS[x.name] || x.name)).join(', ')}` : ''].filter(Boolean).join(', '));
-    put('runsteps', steps.map(x => { const t = x.a ? (x.b || (j ? now() : x.a)) - x.a : 0, u = x.usual, part = x.b ? 1 : !x.a ? 0 : u ? Math.max(.03, Math.min(.97, t / u)) : 1; return h('li', { class: x.code ? 'bad' : x.b ? 'done' : x.a ? 'live' : 'wait' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, part > 0 && h('i', { css: { left: 0, width: part * 100 + '%', animationDelay: -(Date.now() % 1600) + 'ms' } })), h('span', {}, x.code ? tr('failed') : [x.a ? exact(t) : '', !x.b && u ? '~' + long(u) : ''].filter(Boolean).join(' / ')), h('small', {}, u === null ? '' : tr`usual ${long(u)}`)) }));
+    const bars = timeline(steps, job.start, j ? now() : e.end);
+    put('runsteps', steps.map((x, i) => { const t = x.a ? (x.b || (j ? now() : x.a)) - x.a : 0, u = x.usual; return h('li', { class: x.code ? 'bad' : x.b ? 'done' : x.a ? 'live' : 'wait' }, h('span', {}, STEPS[x.name] || x.name), bars[i], h('span', {}, x.code ? tr('failed') : [x.a ? exact(t) : '', !x.b && u ? '~' + long(u) : ''].filter(Boolean).join(' / ')), h('small', {}, u === null ? '' : tr`usual ${long(u)}`)) }));
     const B = j && S.borg, r = rate(1), w = rate(2);
     put('runfacts', B && [[size(B[0]), 'read'], r !== null && [size(r) + '/s', 'reads now'], [size(B[1]), 'written'], w !== null && [size(w) + '/s', 'writes now']].filter(Boolean).map(([a, b]) => h('div', {}, h('b', {}, a), h('span', {}, b))), j && S.away.length > 0 && h('div', {}, h('b', {}, num(S.away.length)), h('span', { title: S.away.map(nice).join(', ') }, 'services away')));
     text('runaway', j && S.away.length ? tr`Away at the moment: ${S.away.map(nice).join(', ')}.` : '');

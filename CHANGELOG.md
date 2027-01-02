@@ -5,6 +5,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### Changed
+- **Web:** in the card of a running night the bars mean time: one scale for all, the full width being the whole night, each part where it happened and as long as it took, with a mark at what is usual (V-750).
 - **Updates:** projects the backup does not stop get their new image while the others start again, and are checked with them, so every restart of the night lies in one window; in the cockpit the row "Container updates" is gone (V-752).
 - **Backup:** while Borg writes an archive, one line with what is read and written renews itself in the terminal and the live view, and one line sums up the archive afterwards instead of Borg's JSON (V-747).
 - **Log:** the lists AXIOM asks Docker for (containers, images, volumes, services) no longer stand in the log and the live view; the line about the container update names the containers with a new image (V-751).
@@ -21,6 +22,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** under the copies, each one has its date and time; under "Who uses the space", services with a bar too short to read name their parts as numbers; under "Read and written", "System and AXIOM" is explained as what could be given to no service.
 - **Nightly:** the restart no longer leaves its step recorded as failed with status 143.
 - **Web:** the card of a running night showed "Services offline 0 s" and no running bar: the live state gave the start of the backup as the start of its current phase; the running bar now also pulses.
+
+### Internal
+- **Test:** the browser test draws the card of a running night (V-748); its map and chart checks no longer fail by chance on a busy machine.
 
 ## 0.70.2 (2027-01-01)
 

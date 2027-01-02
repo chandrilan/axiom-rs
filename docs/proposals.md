@@ -20,8 +20,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-750 | Change | Web | In the card of a running run the length of a bar means time: all rows on one scale, a done step as long as it took, its usual time as a mark; the running one grows towards the mark. Decided (operator 2027-01-02): the full width is the whole night, like a timeline; each bar begins after the one before. | Operator 2027-01-02: every done step is a full bar, so 3 minutes and 7 minutes look the same, and the running bar means "share of its usual time". | approved |
-| V-748 | New | Web / Test | A test that feeds a recorded running night (page data from before it, live state) to the script of the card and checks its rows. | Incident 2027-01-02: "Services offline 0 s" while a night ran; no test covers the card of a running run. | approved |
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. Operator 2027-01-01: going back with the data and image of minutes before sounds sensible and should work cleanly, but needs tests and is not urgent. | later |
 
 ## Rejected

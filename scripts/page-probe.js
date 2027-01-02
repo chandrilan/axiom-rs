@@ -5,6 +5,8 @@
 // looking back shows with the second lock in that state (V-775).
 (() => {
   const asked = new URLSearchParams(location.search), view = asked.get('view'), press = +asked.get('press'), back = asked.get('back');
+  // The service answers this page with a night that runs.
+  document.cookie = asked.get('night') ? 'night=1' : 'night=; max-age=0';
   localStorage.clear();
   localStorage.setItem('axiom-lang', 'de');
   const frame = document.createElement('iframe');
@@ -53,14 +55,21 @@
     if (!canvas.getAttribute('aria-label')) bad.push('the map has no name');
     if (taken(canvas, new win.KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true, cancelable: true }))) bad.push('the map takes the shortcuts of the browser');
     // A drag that begins on a name turns the map, and is no click on it.
-    const name = box.querySelector('.labels .mark:not(.back, .gone, [aria-pressed="true"])'), before = name.style.transform;
+    const name = box.querySelector('.labels .mark:not(.back, .gone, [aria-pressed="true"])');
     const panel = doc.querySelector('#panel'), shown = panel.querySelector('h2').textContent;
-    const finger = (kind, x) => name.dispatchEvent(new win.PointerEvent(kind, { pointerId: 1, pointerType: 'touch', clientX: x, clientY: 300, bubbles: true }));
-    finger('pointerdown', 100); finger('pointermove', 130); finger('pointermove', 190); finger('pointerup', 190);
-    name.dispatchEvent(new win.MouseEvent('click', { detail: 1, bubbles: true }));
-    // On a busy machine the next picture can take a while.
-    for (let i = 0; i < 100 && name.style.transform === before; i++) await wait(100);
-    if (name.style.transform === before) bad.push('a drag that begins on a name does not turn the map');
+    // New data makes the names anew, also in the middle of a drag: it is
+    // tried again on the name that is there then. On a busy machine the next
+    // picture can take a while.
+    let turned = false;
+    for (let round = 0; round < 3 && !turned; round++) {
+      const on = box.querySelector(`.labels .mark[data-n="${name.dataset.n}"]`), before = on.style.transform;
+      const finger = (kind, x) => on.dispatchEvent(new win.PointerEvent(kind, { pointerId: 1, pointerType: 'touch', clientX: x, clientY: 300, bubbles: true }));
+      finger('pointerdown', 100); finger('pointermove', 130); finger('pointermove', 190); finger('pointerup', 190);
+      on.dispatchEvent(new win.MouseEvent('click', { detail: 1, bubbles: true }));
+      for (let i = 0; i < 100 && on.isConnected && on.style.transform === before; i++) await wait(100);
+      turned = on.style.transform !== before;
+    }
+    if (!turned) bad.push('a drag that begins on a name does not turn the map');
     if (panel.querySelector('h2').textContent !== shown) bad.push('the end of a drag counts as a click');
     // On a narrow page a tap leaves the map in view, the next one goes to the details (V-785).
     // New data makes the names anew.
@@ -92,7 +101,7 @@
     await wait(3000);
     const doc = frame.contentDocument, bad = [];
     // On a busy machine the charts can take longer than that.
-    for (let i = 0; view === 'resources' && i < 30 && !doc.querySelector('#rescharts .res'); i++) await wait(100);
+    for (let i = 0; view === 'resources' && i < 100 && !doc.querySelector('#rescharts .res'); i++) await wait(100);
     if (press) await clicks(doc, bad);
     else if (back) {
       doc.querySelector('[data-k="respick-back"]').click();
@@ -134,6 +143,7 @@
         if (!big.hidden) doc.querySelector('#bigshut').click();
       }
     }
+    else if (view === 'live' && asked.get('night')) card(doc, bad);
     else if (view === 'live') await map(doc, bad);
     const wide = doc.documentElement.scrollWidth - doc.documentElement.clientWidth;
     if (!press && wide > 1) bad.push(`the page scrolls sideways by ${wide} px`);
@@ -143,5 +153,15 @@
     }
     document.body.dataset.probe = JSON.stringify(bad);
   };
+  // V-748: the card of the running night the service sends: its rows stand
+  // one after the other on one scale, and the time offline is counted.
+  function card(doc, bad) {
+    const rows = [...doc.querySelectorAll('#runsteps li')];
+    if (rows.length < 3) { bad.push(`the card of the running night has ${rows.length} rows`); return }
+    const left = rows.map(li => li.querySelector('.track i')).filter(Boolean).map(i => parseFloat(i.style.left));
+    if (left.length < 2 || left.some((x, n) => n && x < left[n - 1] - 0.01) || left.at(-1) <= left[0]) bad.push(`the bars of the running night do not follow each other: ${left}`);
+    const offline = rows.find(li => /Services offline|Dienste offline/.test(li.firstChild.textContent));
+    if (!offline || !/2 min/.test(offline.children[2].textContent)) bad.push(`the time offline is wrong: ${offline?.children[2].textContent}`);
+  }
   frame.addEventListener('load', () => { look().catch(error => { document.body.dataset.probe = JSON.stringify([String(error)]) }) }, { once: true });
 })();
