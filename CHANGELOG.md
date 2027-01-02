@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Nextcloud:** AXIOM looks every 5 s instead of every 30 s whether AIO is ready, with the same longest wait; the progress note comes every minute instead of every 5.
 
 ### Fixed
+- **Web:** under the copies, the line that does not hold Nextcloud is called "All others together", a note says why only two lines show sizes, and what is not new in the last fetch of the Pi is named as an assumption.
 - **Nightly:** the restart no longer leaves its step recorded as failed with status 143.
 - **Web:** the card of a running night showed "Services offline 0 s" and no running bar: the live state gave the start of the backup as the start of its current phase; the running bar now also pulses.
 
