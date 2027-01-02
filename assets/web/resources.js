@@ -489,7 +489,11 @@ const programs = asked_ => {
     const hours = [];
     for (let t = sec.from - sec.from % 3600; t < to; t += 3600) hours.push(file(t + '.json', t + 3600 > now - 120));
     if (hours.some(x => x === undefined)) return;
-    const minutes = hours.flatMap(x => x || []).filter(m => m[0] >= sec.from && m[0] < to);
+    const noted = hours.flatMap(x => x || []);
+    let minutes = noted.filter(m => m[0] >= sec.from && m[0] < to);
+    // I-15: the newest point can be there before its programs are: then the
+    // minute noted last.
+    if (!minutes.length && to > now - 60) minutes = noted.filter(m => m[0] >= sec.from - 120 && m[0] < sec.from).slice(-1);
     for (const [, list] of minutes) for (const [path, cpu, mem, count, unit, swap = 0, disk = 0] of list) {
       const all = [cpu, mem, swap, disk]; add(path, unit, count, all.map(x => x / minutes.length), all);
     }
