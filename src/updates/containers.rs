@@ -295,6 +295,60 @@ pub fn judge_start(env: &Env<'_>, now: i64, sleep: &dyn Fn(Duration), files: &[S
     );
 }
 
+/// V-752: the projects the backup did not stop get their pulled images while
+/// the others start again; the stopped ones start with them (V-741). So every
+/// restart of the night lies in one window, and a proxy is away for seconds.
+/// Gives the Compose files it touched, to be judged with the others. Without
+/// a pull of tonight nothing happens.
+#[must_use]
+pub fn recreate_running(env: &Env<'_>, stopped: &[String], now: i64) -> Vec<String> {
+    use crate::lists::{self, List};
+    let mut rollback = super::rollback::Rollback::new(env);
+    if rollback.load_pending(now, PENDING_MAX_AGE).is_err() {
+        return Vec::new();
+    }
+    let (Ok(compose), Ok(excluded)) = (
+        lists::entries(env.paths, env.logger, List::ManagedCompose, true),
+        lists::update_exclusions_of(env.paths),
+    ) else {
+        env.logger
+            .warn("The lists could not be read; the other projects wait for the updates.");
+        return Vec::new();
+    };
+    let lists = Lists {
+        compose,
+        excluded,
+        healthchecks: Vec::new(),
+    };
+    let mut touched = Vec::new();
+    let mut up = |file: &str, only: &[String]| {
+        let mut args = vec!["compose", "-f", file, "up", "-d"];
+        if !only.is_empty() {
+            args.push("--no-deps");
+            args.extend(only.iter().map(String::as_str));
+        }
+        // A failure shows again at the updates, which can go back.
+        if !docker(env, UP_LIMIT, &args).success() {
+            env.logger
+                .warn(&format!("docker compose up -d failed for {file}."));
+        }
+        touched.push(file.to_owned());
+    };
+    for file in updated_files(&lists) {
+        if !stopped.contains(file) {
+            up(file, &[]);
+        }
+    }
+    if let Some(found) = discover(env, &lists) {
+        for extra in found.extras {
+            if !stopped.contains(&extra.file) {
+                up(&extra.file, &extra.services);
+            }
+        }
+    }
+    touched
+}
+
 /// Phase 1: `axiom updates pull`.
 ///
 /// # Errors

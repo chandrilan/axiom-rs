@@ -1066,3 +1066,44 @@ mod failures;
 
 /// V-407: the AIO part with a backup that runs.
 mod aio_backup;
+
+#[test]
+fn a_project_the_backup_left_running_gets_its_new_image_with_the_others() {
+    // V-752.
+    let b = Bench::new();
+    let (proxy, data) = (
+        "/opt/docker/proxy/compose.yml",
+        "/opt/docker/data/compose.yml",
+    );
+    b.write(
+        "etc/axiom/services.toml",
+        &format!(
+            "[[service]]\nname = \"proxy\"\ncompose = \"{proxy}\"\npaths = [\"/opt/docker/proxy\"]\n[[service]]\nname = \"data\"\ncompose = \"{data}\"\npaths = [\"/opt/docker/data\"]\n"
+        ),
+    );
+    b.write("etc/axiom/config.toml", "HOSTNAME = \"srv\"\n");
+    b.write("opt/docker/proxy/compose.yml", "services: {}\n");
+    b.write("opt/docker/data/compose.yml", "services: {}\n");
+    b.route(&format!("docker compose -f {proxy} up -d"), "");
+    let facts = Facts::from_env(&b.paths);
+    let env = Env {
+        paths: &b.paths,
+        runner: b.runner.as_ref(),
+        logger: &b.logger,
+        notify: &b.notify,
+        history: None,
+        facts: &facts,
+        now: NOW,
+        zone: TimeZone::UTC,
+        nightly_run_id: None,
+        aio: false,
+    };
+    let stopped = vec![data.to_owned()];
+    // Nothing was pulled: nothing is touched.
+    assert!(containers::recreate_running(&env, &stopped, NOW).is_empty());
+    let pending = env.paths.image_pending_file();
+    std::fs::create_dir_all(pending.parent().unwrap()).unwrap();
+    std::fs::write(&pending, format!("# pulled {NOW}\nweb\timg\tsha256:1\n")).unwrap();
+    let touched = containers::recreate_running(&env, &stopped, NOW);
+    assert_eq!(touched, [proxy], "{}", b.log.text());
+}

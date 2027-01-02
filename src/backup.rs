@@ -474,9 +474,16 @@ impl<'a> Backup<'a> {
                 .map(|(group, _)| group)
         };
         let lanes: Vec<Vec<String>> = taken().map(|group| group.compose.clone()).collect();
-        let files: Vec<String> = lanes.iter().flatten().cloned().collect();
+        let mut files: Vec<String> = lanes.iter().flatten().cloned().collect();
         self.services.raise(&lanes);
         self.start_or_fail(&files, REASON)?;
+        // V-752: whatever was not stopped gets its new image now.
+        let stopped: Vec<String> = groups.iter().flat_map(|g| g.compose.clone()).collect();
+        files.extend(crate::updates::containers::recreate_running(
+            self.env,
+            &stopped,
+            (self.clock)(),
+        ));
         crate::updates::containers::judge_start(self.env, (self.clock)(), self.sleep, &files);
         Ok(())
     }

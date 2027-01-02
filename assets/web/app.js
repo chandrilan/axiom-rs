@@ -625,17 +625,14 @@ const split = (step, phases) => {
   const own = phases.filter(p => p[0] >= a && p[0] <= (b ?? Infinity)), at = n => own.find(p => p[1] === n)?.[0];
   let list;
   // A night from before the phases were recorded counts as a whole.
-  if (!own.length) list = [{ name: b ? (name === 'backup' ? 'borg' : 'containers') : (name === 'backup' ? 'offline' : 'apt'), a, b }];
+  if (!own.length) list = [{ name: name === 'updates' ? 'apt' : b ? 'borg' : 'offline', a, b }];
   else if (name === 'backup') {
     const nc = at('aio-update'), borg = at('borg-create'), after = nc === undefined ? undefined : own.find(p => p[0] > nc)?.[0];
     list = [{ name: 'offline', a, b: nc ?? borg ?? b }];
     if (nc !== undefined) list.push({ name: 'nextcloud', a: nc, b: after ?? b });
     if (borg !== undefined) list.push({ name: 'borg', a: borg, b: nc > borg ? nc : b });
-  } else {
-    const cut = at('containers-up') ?? at('crowdsec');
-    list = [{ name: 'apt', a, b: cut ?? b }];
-    if (cut !== undefined) list.push({ name: 'containers', a: cut, b });
-  }
+  // V-752: new images start with the backup; here are apt and the checks.
+  } else list = [{ name: 'apt', a, b }];
   const last = list.reduce((x, y) => y.a >= x.a ? y : x);
   return list.map(p => ({ ...p, code: p === last ? code : 0 }));
 };

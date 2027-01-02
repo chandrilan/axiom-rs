@@ -102,7 +102,7 @@ sequenceDiagram
 2. **Full disk** (97 %): a shorter retention frees space first; if that is not enough, no archive is made.
 3. **Record** what runs in the plan `backup-services`, so that a crash can be repaired.
 4. **Stop, snapshot, start.** Where data is not on Btrfs, that group stays stopped until the archive is written.
-5. **New images** pulled earlier are used by this start. One whose container does not come up goes back at once (never data); URLs and the rest are judged in [Updates](#updates).
+5. **New images** pulled earlier are used by this start; projects that were not stopped are recreated at the same moment if their image is new. One whose container does not come up goes back at once (never data); URLs and the rest are judged in [Updates](#updates).
 6. **Create the archive.** If this fails, the started images stay, the day's snapshots do not expire and no further image is pulled until a backup succeeds.
 7. **Confirm** which services the archive holds; a service with a missing or empty path is an incident.
 8. **Clean up:** retention (30 days, 6 months), leftovers of interrupted runs, compact.
@@ -113,7 +113,7 @@ With AIO's own daily backup (the default), Nextcloud is not part of this run: th
 
 ## Updates
 
-Images are fetched **before** the backup and started right after its snapshot, so there is one restart and the download does not count as downtime.
+Images are fetched **before** the backup and started right after its snapshot, for every project, so all restarts lie in one window and the download does not count as downtime. The updates afterwards do apt and check everything once more.
 
 ```mermaid
 flowchart TD
@@ -128,7 +128,7 @@ flowchart TD
     F -- yes, and backup of today --> G[Stop services, install, start]
     F -- yes, no backup --> W([Everything waits one night])
     F -- no --> H[apt dist-upgrade]
-    G --> I[Containers: start the new images]
+    G --> I[Containers: whatever still runs an old image]
     H --> I
     E --> I
     I --> J{Healthy and URLs answer?}

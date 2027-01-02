@@ -122,7 +122,7 @@ const parted = x => {
   if (x.name !== 'backup' && x.name !== 'updates') return [x];
   const list = AX.split(x, phases()).map(p => ({ ...measured(p, x), usual: usualPart(p.name) }));
   // What is still to come stands below what was reached.
-  if (!x.b) for (const name of x.name === 'backup' ? ['offline', 'nextcloud', 'borg'] : ['apt', 'containers']) {
+  if (!x.b) for (const name of x.name === 'backup' ? ['offline', 'nextcloud', 'borg'] : ['apt']) {
     const usual = usualPart(name);
     if (!list.some(p => p.name === name) && (usual !== null || name !== 'nextcloud')) list.push({ name, usual });
   }
