@@ -1,6 +1,6 @@
 # CLAUDE.md (AXIOM, Rust)
 
-Instructions for AI agents working on this repository. AXIOM maintains a home server and a Raspberry Pi. Open work: `docs/proposals.md`. Problems seen in use: `docs/issues.md`; write and push them there first (operator 2027-01-02).
+Instructions for AI agents working on this repository. AXIOM maintains a home server and a Raspberry Pi. Open work: `docs/proposals.md`. Problems seen in use: `docs/issues.md`; write and push them there first (operator 2027-01-02). When the operator asks something during work, answer and push what is known before going on.
 
 1. Run `make check` before every commit that changes more than documentation. It must pass. Documentation-only commits (only `docs/` and top-level `*.md`) skip it; the pre-push hook applies the same rule.
 2. Deviations from current behaviour and anything new go into `docs/proposals.md` first; implement only after the operator approved (status `approved`). Proposals of any kind are welcome (features, removal, order, behaviour, result, way of implementation). **Permanent and mandatory:** whenever an AI has an idea or notices anything conceivably better, from a tiny tweak to a full rewrite or removal, it MUST propose it; never keep something just because it is so. The operator always decides. **Exception (operator 2027-01-02): a clear small thing** with no real trade-off (a fix, a wording, a consistency tweak) is decided and built without asking; name it to the operator afterwards so they can change it.
