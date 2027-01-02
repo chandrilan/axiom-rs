@@ -107,6 +107,9 @@ fn speed(env: &Env<'_>) -> Option<(i64, i64)> {
     Some((size / number(&check, "d")?, check.time))
 }
 
+/// Sessions of the Pi closer to the last one than this belong to its fetch.
+const FETCH_SPAN: i64 = 6 * 3600;
+
 /// V-748: what the Pi's last fetch was made of. `moved`: what the Pi says it
 /// took; `new`: what the backups added since the fetch before it; `net`: by
 /// how much the repositories grew or shrank in that time; `since`: what the
@@ -117,9 +120,12 @@ fn fetched_parts(env: &Env<'_>, archives: &[Event]) -> Value {
         .filter(|e| word(e, "st") == "ok")
         .map(|e| e.time)
         .collect();
-    let Some((&at, before)) = done.split_last() else {
+    let Some(&at) = done.last() else {
         return Value::Null;
     };
+    // I-14: the sessions of one night are one fetch.
+    let first = done.partition_point(|t| *t <= at - FETCH_SPAN);
+    let (before, sessions) = done.split_at(first);
     let added = |from: i64, to: i64| -> i64 {
         archives
             .iter()
@@ -141,10 +147,21 @@ fn fetched_parts(env: &Env<'_>, archives: &[Event]) -> Value {
         }
         (!newest.is_empty()).then(|| newest.values().sum::<i64>())
     };
-    // The Pi tells the bytes after its fetch; an older word is of another one.
-    let moved = crate::offsite::PullResult::read(env.paths)
-        .filter(|r| r.arrived() && r.at >= at - 3600)
-        .and_then(|r| r.bytes);
+    // The Pi tells the bytes after each session; an older word is of another
+    // fetch. The last word alone is all of it only after a single session.
+    let told: Vec<i64> = events(env, "pulled", DAYS)
+        .iter()
+        .filter(|e| sessions.first().is_some_and(|from| e.time >= *from))
+        .filter_map(|e| number(e, "b"))
+        .collect();
+    let moved = if told.is_empty() {
+        crate::offsite::PullResult::read(env.paths)
+            .filter(|r| sessions.len() == 1 && r.arrived() && r.at >= at - 3600)
+            .and_then(|r| r.bytes)
+            .and_then(|b| i64::try_from(b).ok())
+    } else {
+        Some(told.iter().sum())
+    };
     json!({
         "at": at,
         "moved": moved,
@@ -310,6 +327,21 @@ mod tests {
             parts,
             json!({"at": NOW - 40_000, "moved": 300, "new": 70, "net": 40, "since": 5})
         );
+    }
+
+    #[test]
+    fn two_sessions_of_one_night_are_one_fetch() {
+        // I-14: 20 minutes of fetching, then one of 1 s with 386 B.
+        let b = Bench::new();
+        note(&b, NOW - 100_000, "pip", &[("st", json!("ok"))]);
+        note(&b, NOW - 5000, "arc", &[("n", json!("")), ("w", json!(70))]);
+        for (at, bytes) in [(NOW - 3000, 3_700), (NOW - 1500, 386)] {
+            note(&b, at, "pip", &[("st", json!("ok"))]);
+            note(&b, at + 5, "pulled", &[("b", json!(bytes))]);
+        }
+        let parts = with(&b, |env| fetched_parts(env, &events(env, "arc", DAYS)));
+        assert_eq!(parts["moved"], json!(4086));
+        assert_eq!(parts["new"], json!(70));
     }
 
     #[test]

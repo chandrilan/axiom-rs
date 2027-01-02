@@ -83,6 +83,31 @@ pub struct History {
     warned: AtomicBool,
 }
 
+/// How often the opening is tried while the database is locked, and the pause
+/// between two tries.
+const OPEN_TRIES: u32 = 5;
+const OPEN_PAUSE: std::time::Duration = std::time::Duration::from_millis(500);
+
+fn retry_locked<T>(
+    tries: u32,
+    pause: std::time::Duration,
+    mut open: impl FnMut() -> Result<T>,
+) -> Result<T> {
+    for _ in 1..tries {
+        match open() {
+            Err(error) if error.message().contains("database is locked") => {
+                std::thread::sleep(pause);
+            }
+            other => return other,
+        }
+    }
+    open()
+}
+
+fn at_step(step: &'static str) -> impl Fn(rusqlite::Error) -> Error {
+    move |error| Error::failure(format!("history database: {error} (at: {step})"))
+}
+
 /// Whether the tables are there.
 fn up_to_date(connection: &Connection) -> rusqlite::Result<bool> {
     connection.query_row(
@@ -101,6 +126,12 @@ impl History {
     /// Fails if the directory or database cannot be created or the schema
     /// is newer than this program understands.
     pub fn open(path: &Path) -> Result<Self> {
+        // V-787: not every step of the opening waits for the busy timeout
+        // (the journal mode does not when another run holds the file).
+        retry_locked(OPEN_TRIES, OPEN_PAUSE, || Self::open_once(path))
+    }
+
+    fn open_once(path: &Path) -> Result<Self> {
         if let Some(dir) = path.parent() {
             fsutil::create_private_dir(dir)?;
         }
@@ -109,10 +140,10 @@ impl History {
         connection.busy_timeout(BUSY_TIMEOUT).map_err(db_error)?;
         connection
             .pragma_update(None, "journal_mode", "WAL")
-            .map_err(db_error)?;
+            .map_err(at_step("set the journal mode"))?;
         let version: i32 = connection
             .pragma_query_value(None, "user_version", |row| row.get(0))
-            .map_err(db_error)?;
+            .map_err(at_step("read the schema version"))?;
         if version > SCHEMA_VERSION {
             return Err(Error::failure(format!(
                 "history database has schema version {version}; this program knows {SCHEMA_VERSION}"
@@ -139,7 +170,7 @@ impl History {
                 .pragma_update(None, "user_version", SCHEMA_VERSION)
                 .map_err(db_error)?;
         }
-        migrate::run(&connection).map_err(db_error)?;
+        migrate::run(&connection).map_err(at_step("migrate"))?;
         Ok(Self {
             connection: Mutex::new(connection),
             warned: AtomicBool::new(false),
@@ -342,6 +373,33 @@ fn db_error(err: rusqlite::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_locked_database_is_tried_again() {
+        // I-9: "history database: database is locked" at the opening.
+        let mut calls = 0;
+        let seen = super::retry_locked(5, std::time::Duration::ZERO, || {
+            calls += 1;
+            if calls < 3 {
+                return Err(crate::error::Error::failure(
+                    "history database: database is locked",
+                ));
+            }
+            Ok(calls)
+        });
+        assert_eq!(seen.unwrap(), 3);
+        calls = 0;
+        let other = super::retry_locked(
+            5,
+            std::time::Duration::ZERO,
+            || -> crate::error::Result<()> {
+                calls += 1;
+                Err(crate::error::Error::failure("disk full"))
+            },
+        );
+        assert!(other.is_err());
+        assert_eq!(calls, 1);
+    }
+
     use super::*;
     use crate::log::memory::Buffer;
     use crate::log::{RunId, Verbosity};

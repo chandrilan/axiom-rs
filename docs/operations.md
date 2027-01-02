@@ -507,6 +507,7 @@ Every message about an error names its evidence file (`evidence/…`) and the in
 | `[[monitor.upstream]]` never reports anything | `axiom monitor run --dry-run` must show `upstream:NAME:image`; if there is only `…:fetch`, the file cannot be fetched |
 | A version is reported that is none ("2 is out") | A tag of a sub-project; set `pattern` for the component in `/etc/axiom/versions.d` |
 | `No job is started: cannot read …/schedule-state` | Check the system disk (`dmesg`); then move the file away, the next tick starts anew; set pauses again |
+| "History archive … database is locked" at the start of a run on a busy disk | Another run held the history. Opening is tried five times; if the warning still comes, that run only lacks its history. |
 | The tick does not run | `systemctl status axiom-tick.timer`, `axiom check`, `sudo axiom schedule check` |
 | "AXIOM: the configuration is invalid" | `config.toml` or `secrets.toml` cannot be used for 30 minutes; until then nothing runs. `sudo axiom check --config` names the error. The message goes through the last valid channel; an all-clear follows |
 | "Network to the outside" is 0 in the views of the last minutes while something is transferred (up to 0.53.0) | The live feed counted in a network of its own; update |

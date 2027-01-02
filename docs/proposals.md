@@ -20,7 +20,6 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
-| V-787 | Change | History | Opening the history is tried again a few times when it says the database is locked, and the warning names the step that met the lock. | I-9: once in the night tests under load a process ran without history, although the wait for a lock is set; not every step of the opening may wait for it (an assumption). | open |
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. Operator 2027-01-01: going back with the data and image of minutes before sounds sensible and should work cleanly, but needs tests and is not urgent. | later |
 
 ## Rejected

@@ -1226,6 +1226,12 @@ impl Offsite<'_> {
         let result = PullResult::parse(text, (self.clock)())
             .ok_or_else(|| Error::usage("The result of the Pi is not a result."))?;
         result.write(self.env.paths)?;
+        // I-14: one night can have more than one session of the Pi.
+        if result.arrived()
+            && let Some(bytes) = result.bytes
+        {
+            self.history(&[("b", json!(bytes))], "pulled");
+        }
         if let (Some(used), Some(free)) = (result.used, result.free) {
             // Like the server's own disks, so the same forecast reads it.
             self.history(

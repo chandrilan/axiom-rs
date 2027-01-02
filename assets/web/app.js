@@ -662,10 +662,13 @@ const nights = () => {
     const fetches = (D.fetches || []).filter(f => f[1] > r.start && f[0] < r.end + 21600);
     if (fetches.length) r.steps.push({ name: 'offsite', status: 0, start: fetches[0][0], end: Math.max(...fetches.map(f => f[1])), apart: fetches });
   }
+  // I-10: a session that found nothing says nothing beside a real one; where
+  // several stay, each row says when.
+  const fetchRows = all => { const real = all.filter(f => f[2] !== 'ok' || f[1] - f[0] > 60), l = real.length ? real : all.slice(-1); return l.map(f => ({ name: 'offsite', status: 0, start: f[0], end: f[1], subs: [], at: l.length > 1 && clock(f[0]) })) };
   if (!runs.some(r => r.start === chosen)) chosen = null;
   night = runs.find(r => r.start === chosen) || runs.at(-1) || null;
   if (night) {
-    night.parts = night.steps.flatMap(x => x.apart ? x.apart.map(f => ({ name: 'offsite', status: 0, start: f[0], end: f[1], subs: [] })) : rowsOf(x)).filter(x => x.end > x.start && (x.name !== 'snapshot' || x.status || x.end - x.start > 60));
+    night.parts = night.steps.flatMap(x => x.apart ? fetchRows(x.apart) : rowsOf(x)).filter(x => x.end > x.start && (x.name !== 'snapshot' || x.status || x.end - x.start > 60));
     night.until = Math.max(night.end, ...night.parts.map(x => x.end));
   }
   if (!night) { $('nh').textContent = tr('No night yet'); return }
@@ -706,7 +709,7 @@ const durations = () => {
 const openRows = new Set();
 const bars = () => {
   const t = Math.max(1, night.until - night.start);
-  const line = (x, of, part) => h(part ? 'div' : 'span', { class: 'nr' + (part ? ' part' : ''), title: `${clock(x.start)} – ${clock(x.end)}, ${long(x.end - x.start)}` }, h('span', {}, part ? tr(x.name) : stepName(x)), h('span', { class: 'track' }, h('i', { class: of.status && !part ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, of.status && !part ? tr`failed (status ${of.status})` : long(x.end - x.start)));
+  const line = (x, of, part) => h(part ? 'div' : 'span', { class: 'nr' + (part ? ' part' : ''), title: `${clock(x.start)} – ${clock(x.end)}, ${long(x.end - x.start)}` }, h('span', {}, part ? tr(x.name) : x.at ? `${stepName(x)} ${x.at}` : stepName(x)), h('span', { class: 'track' }, h('i', { class: of.status && !part ? 'bad' : '', css: { left: (x.start - night.start) / t * 100 + '%', width: (x.end - x.start) / t * 100 + '%' } })), h('span', {}, of.status && !part ? tr`failed (status ${of.status})` : long(x.end - x.start)));
   put('nrows', night.parts.map(x => !x.subs?.length ? h('div', {}, line(x, x)) : h('details', { open: openRows.has(x.name), on: { toggle: e => e.target.open ? openRows.add(x.name) : openRows.delete(x.name) } }, h('summary', { 'data-k': 'n:' + x.name }, line(x, x)), x.subs.map(p => line(p, x, true)))));
 };
 // ---- storage, machine, values
