@@ -4,6 +4,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+### Fixed
+- **Web:** the arrow that opens a row of a night no longer stands alone on a second line on a phone.
+
 ## 0.71.0 (2027-01-02)
 
 ### Before the update
