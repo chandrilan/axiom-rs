@@ -4,6 +4,11 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 
 ## Unreleased
 
+## 0.71.1 (2027-01-02)
+
+### Before the update
+- Nothing to do.
+
 ### Fixed
 - **Web:** the arrow that opens a row of a night no longer stands alone on a second line on a phone.
 - **Web:** "Away last night" shows the standstill of the backup; what a restart added stands beside it and no longer marks a service as long.
@@ -12,6 +17,9 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** the newest point of a curve names its programs too, from the minute noted last.
 - **Web:** Resources scrolled to its end no longer jerks up and down with every new value.
 - **History:** opening it is tried again when another run holds the database, and the warning names the step.
+
+### Internal
+- **CI:** `taiki-e/install-action` 2.91.13.
 
 ## 0.71.0 (2027-01-02)
 
