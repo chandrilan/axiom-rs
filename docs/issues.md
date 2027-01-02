@@ -1,6 +1,6 @@
 # Issues
 
-Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem is written down and pushed here first, before it is worked on (operator 2027-01-02). An entry is deleted when its fix is released. The next free ID is I-15.
+Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem is written down and pushed here first, before it is worked on (operator 2027-01-02). An entry is deleted when its fix is released. The next free ID is I-16.
 
 | ID | Seen | Problem | Cause | State |
 |----|------|---------|-------|-------|
@@ -10,3 +10,4 @@ Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem
 | I-12 | 2027-01-02 | Backup view: 499 GB but only 194 MB new is not understood. | Nothing says what "New" counts. | fixed on `main`, not released |
 | I-13 | 2027-01-02 | "Away last night" shows 5 min instead of the usual 2 min after a night with a restart, marked as long. | The list adds up every standstill of the night, the backup's and the restart's. | fixed on `main`, not released |
 | I-14 | 2027-01-02 | Backup view: "The last fetch of the Pi moved 386 B … probably mostly data that compact wrote" after a night with a real fetch of 20 min. | Only the last session counts, here one of 1 s with nothing new; the guess is shown for any amount. | fixed on `main`, not released |
+| I-15 | 2027-01-02 | Resources, newest point: every opened row says "No programs were noted for this time." | The programs of that minute were not there yet. | fixed on `main`, not released |
