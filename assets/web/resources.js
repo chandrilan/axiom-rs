@@ -953,6 +953,11 @@ const paint = () => {
   // Every value builds the charts anew: the page and the lists stay where they
   // were scrolled to.
   const scrolled = [scrollY, $('bigview').scrollTop, [...document.querySelectorAll('.rall:not([hidden])')].map(e => e.scrollTop)];
+  // I-16: until a chart is drawn, some of its lines are still empty and it is
+  // lower. The place keeps its height that long, else a page scrolled to its
+  // end jumps with every value.
+  const held_open = [$('rescharts'), $('bigbody')];
+  for (const e of held_open) e.style.minHeight = e.offsetHeight + 'px';
   const built = new Map(CHARTS.filter(c => show === 'container' || show === 'project' || c[0] !== 'netc').map(c => [c[0], chart(v, c)]).filter(x => x[1]));
   if (built.has('net') || built.has('nethome')) built.delete('netall');
   const areas = areas_of(), made = [];
@@ -979,6 +984,7 @@ const paint = () => {
   }
   drawn = [...made, ...large].map(c => c.draw());
   for (const d of drawn) d(cursor);
+  for (const e of held_open) e.style.minHeight = '';
   if (open && !detail) fit(large);
   ranking(v);
   document.querySelectorAll('.rall:not([hidden])').forEach((e, n) => { e.scrollTop = scrolled[2][n] || 0 });

@@ -10,6 +10,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 - **Web:** the Pi's fetch counts all sessions of a night; a session of a second that found nothing has no row of its own.
 - **Web:** "New" says what it counts; the guess about "compact" is shown only for a large rest.
 - **Web:** the newest point of a curve names its programs too, from the minute noted last.
+- **Web:** Resources scrolled to its end no longer jerks up and down with every new value.
 - **History:** opening it is tried again when another run holds the database, and the warning names the step.
 
 ## 0.71.0 (2027-01-02)
