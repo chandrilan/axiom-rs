@@ -866,8 +866,12 @@ pub fn run_logged(
     // V-216: what changes something is always shown, however short; only
     // reading calls stay quiet when they are quick.
     let live = logger.tool(&title, changes_state(command) && !options.quiet_ok);
+    // V-751: what Docker is only asked (names of containers, images, volumes
+    // and services) is read by AXIOM alone; it stays out of the log and the
+    // live view. A failed call shows what it said.
+    let asked = command.program.rsplit('/').next() == Some("docker") && !changes_state(command);
     // V-354: the cockpit shows what it says while it runs.
-    let output = if crate::output::active() && !options.quiet_ok {
+    let output = if crate::output::active() && !options.quiet_ok && !asked {
         let mut command = command.clone();
         command.live = true;
         runner.run(&command)
@@ -881,7 +885,7 @@ pub fn run_logged(
         Err(_) => live.failed("could not run"),
     }
     let output = output?;
-    let level = if options.quiet_ok && output.success() {
+    let level = if (options.quiet_ok || asked) && output.success() {
         Level::Debug
     } else {
         Level::Out
@@ -1239,6 +1243,16 @@ mod tests {
 
     fn cmd(program: &str, args: &[&str]) -> Command {
         Command::new(program, args, Duration::from_secs(5))
+    }
+
+    #[test]
+    fn what_docker_is_only_asked_stays_out_of_the_log() {
+        // V-751.
+        let b = crate::testing::Bench::new();
+        b.route("docker ps --format {{.Names}}", "secretive-name\n");
+        let command = cmd("docker", &["ps", "--format", "{{.Names}}"]);
+        run_logged(&*b.runner, &b.logger, &command, LogOptions::default()).unwrap();
+        assert!(!b.log.text().contains("secretive-name"));
     }
 
     #[test]

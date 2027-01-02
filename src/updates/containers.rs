@@ -793,10 +793,13 @@ impl Updates<'_> {
             &format!("{}|{}|0|{}", done.scanned, done.changed.len(), done.kept),
         );
         record_changed(env, &done.changed);
+        let names: Vec<&str> = done.changed.iter().map(|c| c.name.as_str()).collect();
         env.logger.info(&format!(
-            "Container update: {} of {} container(s) run a new image.",
+            "Container update: {} of {} container(s) run a new image{}{}.",
             done.changed.len(),
-            done.scanned
+            done.scanned,
+            if names.is_empty() { "" } else { ": " },
+            names.join(", ")
         ));
     }
 }
