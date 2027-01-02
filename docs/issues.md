@@ -9,3 +9,4 @@ Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem
 | I-3 | 2027-01-02 | Minutes without a log line look like a hang. | `borg create --json` prints at the end; the wait for AIO noted every 5 minutes. | AIO fixed on `main`; Borg: V-747 |
 | I-4 | 2027-01-02 | Live "Services offline" is longer than the real standstill. | Counted from the start of the backup, not from the first stop. | fixed on `main`, not released, not seen in a browser |
 | I-6 | 2027-01-02 | Backup view: only two rows show sizes, and "All together" does not hold Nextcloud. | One archive holds all services, AIO has its own; the page says neither. | fixed on `main`, not released |
+| I-8 | 2027-01-02 | Space view: +1.0 TB in one night and -1.1 TB in the next for Nextcloud; 51.7 GB move from Samba to Jellyfin and back. | Probably the owner of a folder follows the containers that exist at the moment of the measurement (a helper of AIO that mounts the backup disk). | open |
