@@ -870,8 +870,10 @@ pub fn run_logged(
     // and services) is read by AXIOM alone; it stays out of the log and the
     // live view. A failed call shows what it said.
     let asked = command.program.rsplit('/').next() == Some("docker") && !changes_state(command);
+    // V-747: `--json` is an answer for AXIOM; its warnings are on stderr.
+    let machine = command.args.iter().any(|a| a == "--json");
     // V-354: the cockpit shows what it says while it runs.
-    let output = if crate::output::active() && !options.quiet_ok && !asked {
+    let output = if crate::output::active() && !options.quiet_ok && !asked && !machine {
         let mut command = command.clone();
         command.live = true;
         runner.run(&command)
@@ -891,6 +893,12 @@ pub fn run_logged(
         Level::Out
     };
     let mut text = output.stdout.clone();
+    if machine {
+        for line in tail_lines(&text, LOG_TAIL_LINES).lines() {
+            logger.log(Level::Debug, line);
+        }
+        text.clear();
+    }
     if !output.stderr.is_empty() {
         if !text.is_empty() && !text.ends_with('\n') {
             text.push('\n');

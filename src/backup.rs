@@ -588,12 +588,21 @@ impl<'a> Backup<'a> {
             interval: crate::progress::INTERVAL,
             stall_after: crate::progress::STALL_AFTER,
             extra: &extra,
+            shown: Some("borg create"),
         };
         let output = crate::progress::watch(env, &spec, || self.borg(limit, &args));
         let status = status_of(&output);
         if status < 2 {
             let made = self.parse_created(&output);
             if let Some(made) = &made {
+                env.logger.info(&format!(
+                    "Archive {}: {} in {} files, {} new, {}.",
+                    made.name,
+                    borg_size(made.original),
+                    made.files.unwrap_or(0),
+                    borg_size(made.new),
+                    crate::timefmt::duration((self.clock)() - began)
+                ));
                 self.history_archive(series, made, (self.clock)() - began);
             }
             return (status, made);

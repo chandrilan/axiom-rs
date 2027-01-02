@@ -122,6 +122,7 @@ fn a_watch_returns_the_result_and_leaves_no_progress_file_but_the_last_duration(
         interval: Duration::from_millis(5),
         stall_after: Duration::from_mins(30),
         extra: &extra,
+        shown: None,
     };
     let value = watch(&env, &spec, || {
         std::thread::sleep(Duration::from_millis(60));

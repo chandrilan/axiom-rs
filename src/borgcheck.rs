@@ -304,6 +304,7 @@ impl<'a> BorgCheck<'a> {
             interval: crate::progress::INTERVAL,
             stall_after: crate::progress::STALL_AFTER,
             extra: &extra,
+            shown: None,
         };
         // V-171: every check shows its progress and alerts when nothing moves.
         crate::progress::watch(self.env, &spec, || self.run_warned(command, watch))

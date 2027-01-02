@@ -52,7 +52,13 @@ const sec = t => new Date(t * 1000).toLocaleTimeString('de-DE');
 const add = (t, anew) => {
   if (!lines) return; const low = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
   if (anew) lines.replaceChildren();
-  lines.append(...t.split('\n').filter(l => l && !/^#(phase|svc) /.test(l)).slice(-1500).map(line)); while (lines.childElementCount > 1500) lines.firstChild.remove();
+  // V-747: a line of how far a call is takes the place of the one before.
+  for (const l of t.split('\n').filter(l => l && !/^#(phase|svc) /.test(l)).slice(-1500)) {
+    const far = /^#now (\d+) (.*)/.exec(l);
+    if (far) lines.querySelector('.now')?.remove();
+    lines.append(far ? h('p', { class: 'now' }, h('time', {}, sec(+far[1])), h('span', {}, document.createTextNode(far[2]))) : line(l));
+  }
+  while (lines.childElementCount > 1500) lines.firstChild.remove();
   if (low || anew) lines.scrollTop = lines.scrollHeight;
 };
 const deaf = () => { ear?.close(); ear = null; heard = ''; lines = null };

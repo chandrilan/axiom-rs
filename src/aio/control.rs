@@ -1119,6 +1119,7 @@ impl<'a> Control<'a> {
                 interval: crate::progress::INTERVAL,
                 stall_after: crate::progress::STALL_AFTER,
                 extra: &extra,
+                shown: None,
             };
             let out = crate::progress::watch(self.env, &spec, || {
                 run_or_stop(self.env.runner, logger, &command, LogOptions::default())

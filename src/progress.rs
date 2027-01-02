@@ -24,6 +24,8 @@ use std::time::Duration;
 
 /// How often the watcher looks.
 pub const INTERVAL: Duration = Duration::from_mins(10);
+/// How often the line of what is read and written is renewed.
+const SHOWN: Duration = Duration::from_secs(3);
 /// How long nothing may change before the alert.
 pub const STALL_AFTER: Duration = Duration::from_mins(30);
 
@@ -57,6 +59,9 @@ pub struct Spec<'a> {
     pub stall_after: Duration,
     /// Added to the signature on every look.
     pub extra: &'a (dyn Fn() -> String + Sync),
+    /// V-747: what is read and written is shown in one line while it runs,
+    /// under this name.
+    pub shown: Option<&'a str>,
 }
 
 /// The result of one look.
@@ -232,7 +237,29 @@ pub fn watch<T>(env: &Env<'_>, spec: &Spec<'_>, work: impl FnOnce() -> T) -> T {
     let result = std::thread::scope(|scope| {
         scope.spawn(move || {
             let mut tracker = Tracker::new(started, spec.stall_after, typical);
-            while wait.recv_timeout(spec.interval) == Err(mpsc::RecvTimeoutError::Timeout) {
+            let pause = spec
+                .shown
+                .map_or(spec.interval, |_| SHOWN.min(spec.interval));
+            let line = spec.shown.map(|title| (title, env.logger.live(title)));
+            let mut waited = Duration::ZERO;
+            while wait.recv_timeout(pause) == Err(mpsc::RecvTimeoutError::Timeout) {
+                if let Some((title, step)) = &line {
+                    let seen = read_borg_activity(&env.paths.proc_dir());
+                    if seen.processes > 0 {
+                        let text = format!(
+                            "{title}: read {}, written {}",
+                            borg_size(seen.read),
+                            borg_size(seen.written)
+                        );
+                        step.retitle(&text);
+                        crate::output::progress(now(), &text);
+                    }
+                }
+                waited += pause;
+                if waited < spec.interval {
+                    continue;
+                }
+                waited = Duration::ZERO;
                 let mut activity = read_borg_activity(&env.paths.proc_dir());
                 activity.extra = (spec.extra)();
                 let seen = tracker.observe(now(), &activity);
@@ -258,6 +285,9 @@ pub fn watch<T>(env: &Env<'_>, spec: &Spec<'_>, work: impl FnOnce() -> T) -> T {
                         None,
                     );
                 }
+            }
+            if let Some((_, step)) = line {
+                step.done();
             }
         });
         let result = work();

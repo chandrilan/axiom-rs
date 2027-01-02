@@ -5,6 +5,7 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### Changed
+- **Backup:** while Borg writes an archive, one line with what is read and written renews itself in the terminal and the live view, and one line sums up the archive afterwards instead of Borg's JSON (V-747).
 - **Log:** the lists AXIOM asks Docker for (containers, images, volumes, services) no longer stand in the log and the live view; the line about the container update names the containers with a new image (V-751).
 - **Web:** under "Backup", the copies are shown once per archive instead of one row per service: the chain Original, Borg, Pi with size, new data and time to read back, and the services it holds; below, how long each service was away last night against what is usual, and what it holds on the disk (V-786).
 - **Web:** in the card of a running night "Services offline" lasts from the first stop to the last start, and durations show seconds from 10 minutes on too (V-749, V-754).

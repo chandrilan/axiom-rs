@@ -7,7 +7,7 @@
 //!
 //! Lines: `<time> <LEVEL> <text>`; marks: `#run <time> <pid> <run>`,
 //! `#step <time> <name>`, `#phase <time> <name>`,
-//! `#svc <time> stop|start`, `#done <time> <code>` (of the step), `#end <time>
+//! `#svc <time> stop|start`, `#now <time> <text>`, `#done <time> <code>` (of the step), `#end <time>
 //! <code>` (of the job). Best effort: nothing here changes a run.
 
 use crate::paths::Paths;
@@ -237,6 +237,15 @@ pub fn moved(now: i64, what: &str) {
     let Some(out) = OUT.get() else { return };
     if let Ok(mut file) = out.file.lock() {
         let _ = file.write_all(format!("#svc {now} {what}\n").as_bytes());
+    }
+}
+
+/// V-747: how far a long call is. The live view shows it in one line that
+/// the next one replaces.
+pub fn progress(now: i64, text: &str) {
+    let Some(out) = OUT.get() else { return };
+    if let Ok(mut file) = out.file.lock() {
+        let _ = file.write_all(format!("#now {now} {text}\n").as_bytes());
     }
 }
 

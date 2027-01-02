@@ -550,6 +550,16 @@ pub struct Step<'a> {
 }
 
 impl Step<'_> {
+    /// Another title for its live line, where there is one (V-747).
+    pub fn retitle(&self, title: &str) {
+        if let Some(id) = self.id
+            && let Ok(mut state) = self.logger.live.lock()
+            && let Some(live) = state.stack.iter_mut().find(|l| l.id == id)
+        {
+            live.title = self.logger.redactor.apply(title);
+        }
+    }
+
     /// The step ended well.
     pub fn done(mut self) {
         self.end(true, "");

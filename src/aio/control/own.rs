@@ -274,6 +274,7 @@ impl Control<'_> {
                 interval: crate::progress::INTERVAL,
                 stall_after: crate::progress::STALL_AFTER,
                 extra: &extra,
+                shown: Some("borg create (Nextcloud)"),
             };
             let out = crate::progress::watch(self.env, &spec, || {
                 run_or_stop(
