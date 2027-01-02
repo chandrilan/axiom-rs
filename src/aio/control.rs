@@ -34,9 +34,13 @@ const BACKUP_RUNNING: &str = "/mnt/docker-aio-config/data/daily_backup_running";
 const BACKUP_TIME: &str = "/mnt/docker-aio-config/data/daily_backup_time";
 /// After a start, a backup or an update Docker may call a container
 /// `unhealthy` for many minutes (new Nextcloud image, `occ upgrade`):
-/// 120 x 30 s, one hour at most (V-135).
-pub(crate) const PATIENT_ATTEMPTS: u32 = 120;
-pub(crate) const PATIENT_DELAY: Duration = Duration::from_secs(30);
+/// 720 x 5 s, one hour at most (V-135).
+pub(crate) const PATIENT_ATTEMPTS: u32 = 720;
+pub(crate) const PATIENT_DELAY: Duration = Duration::from_secs(5);
+/// Before a stop or a backup: half an hour at most.
+pub(crate) const IDLE_ATTEMPTS: u32 = 360;
+/// Inspections during which a just started AIO may still look stopped (3 min).
+pub(crate) const STARTING_STOPPED_ALLOWED: u32 = 36;
 const SHORT: Duration = Duration::from_secs(15);
 /// The daily backup may run this long.
 pub const BACKUP_LIMIT: Duration = Duration::from_hours(6);
@@ -316,7 +320,7 @@ impl<'a> Control<'a> {
         let state = self.inspect().state;
         if state == State::Off
             || state == State::Stopped
-            || self.wait_until_idle(60, Duration::from_secs(30), 0).ready
+            || self.wait_until_idle(IDLE_ATTEMPTS, PATIENT_DELAY, 0).ready
         {
             return Ok(());
         }
@@ -343,7 +347,7 @@ impl<'a> Control<'a> {
                 )
             };
         }
-        if !self.wait_until_idle(60, Duration::from_secs(30), 0).ready {
+        if !self.wait_until_idle(IDLE_ATTEMPTS, PATIENT_DELAY, 0).ready {
             return Err("AIO did not reach idle before the stop request.".to_owned());
         }
         self.moved("stop");
@@ -407,7 +411,12 @@ impl<'a> Control<'a> {
             return Err("The AIO start script output contains an error indication.".to_owned());
         }
         if !self
-            .wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 6, true)
+            .wait_until_settled(
+                PATIENT_ATTEMPTS,
+                PATIENT_DELAY,
+                STARTING_STOPPED_ALLOWED,
+                true,
+            )
             .ready
         {
             return Err(format!(
@@ -1077,7 +1086,7 @@ impl<'a> Control<'a> {
         ) {
             return Err(format!("The AIO backup was not started: {reason}."));
         }
-        if !self.wait_until_idle(60, Duration::from_secs(30), 0).ready {
+        if !self.wait_until_idle(IDLE_ATTEMPTS, PATIENT_DELAY, 0).ready {
             return Err("AIO did not reach idle before the daily backup.".to_owned());
         }
         for attempt in 1..=ATTEMPTS {

@@ -568,7 +568,7 @@ fn out_of_range_arguments_are_usage_errors() {
         sleep: &nothing,
         elapsed: &zero,
     };
-    for (attempts, delay) in [(0, 1), (121, 1), (1, 301)] {
+    for (attempts, delay) in [(0, 1), (721, 1), (1, 301)] {
         let err = waiter
             .until_idle(attempts, Duration::from_secs(delay), 0)
             .unwrap_err();

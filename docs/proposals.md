@@ -20,6 +20,11 @@ What no row below says. Delete an entry when it is done or decided.
 
 | ID | Kind | Area | Proposal | Reason | Status |
 |----|------|------|----------|--------|--------|
+| V-750 | Web | In the card of a running run the length of a bar means time: all rows on one scale, a done step as long as it took, its usual time as a mark; the running one grows towards the mark. | Operator 2027-01-02: every done step is a full bar, so 3 minutes and 7 minutes look the same, and the running bar means "share of its usual time". | open |
+| V-751 | Log | Output that only AXIOM reads (container, volume, image and service lists) stays out of the log and the live view; a summary line says what was found. | 2027-01-02: hundreds of lines of names and ids in the log of one night bury what happens. | open |
+| V-747 | Log / Backup | While `borg create` runs, a line every minute with the bytes read and written; its JSON result becomes one summary line instead of some 70. | Incident 2027-01-02: minutes without a line looked like a hang, then the whole JSON came at once. Would also serve other long silent tools. | open |
+| V-748 | Web / Test | A test that feeds a recorded running night (page data from before it, live state) to the script of the card and checks its rows. | Incident 2027-01-02: "Services offline 0 s" while a night ran; no test covers the card of a running run. | open |
+| V-749 | Web | The live card takes "Services offline" from the first stop to the last start, as "Backup" does afterwards. | Live it counts from the start of the backup until Nextcloud updates: 2 min 52 s instead of about 2 min 35 s on 2027-01-02. | open |
 | V-742 | Change | Backup / Updates | When a new image of V-741 fails and the old one does not start either on the changed data, AXIOM brings data and image of that group back from the snapshot, only while nothing from outside could write; until that is certain, the alert names the snapshot and the steps by hand. | Operator 2026-12-31 asked whether data should go back right after the start. Open: how to know that nothing was written. Operator 2027-01-01: going back with the data and image of minutes before sounds sensible and should work cleanly, but needs tests and is not urgent. | later |
 
 ## Rejected

@@ -6,8 +6,9 @@
 //! of AIO; `scripts/aio-layout.py` compares them with upstream every week.
 
 use super::{
-    ATTEMPTS, BACKUP_LIMIT, BACKUP_TIME, BORG, Control, MASTER, PATIENT_ATTEMPTS, PATIENT_DELAY,
-    SHORT, UPDATE_LINE, WATCHTOWER, WATCHTOWER_LINE, output_has_error, progress_signature,
+    ATTEMPTS, BACKUP_LIMIT, BACKUP_TIME, BORG, Control, IDLE_ATTEMPTS, MASTER, PATIENT_ATTEMPTS,
+    PATIENT_DELAY, SHORT, STARTING_STOPPED_ALLOWED, UPDATE_LINE, WATCHTOWER, WATCHTOWER_LINE,
+    output_has_error, progress_signature,
 };
 use crate::exec::{Command, LogOptions, run_or_stop, tail_lines};
 use crate::lock::MaintenanceLock;
@@ -160,7 +161,7 @@ impl Control<'_> {
             }
             _ => return Err("the AIO mastercontainer cannot be inspected".to_owned()),
         }
-        if !self.wait_until_idle(60, Duration::from_secs(30), 0).ready {
+        if !self.wait_until_idle(IDLE_ATTEMPTS, PATIENT_DELAY, 0).ready {
             return Err("AIO did not reach idle".to_owned());
         }
         Ok(())
@@ -308,7 +309,12 @@ impl Control<'_> {
                 return Err("the AIO script output contains an error indication".to_owned());
             }
             if !self
-                .wait_until_settled(PATIENT_ATTEMPTS, PATIENT_DELAY, 6, true)
+                .wait_until_settled(
+                    PATIENT_ATTEMPTS,
+                    PATIENT_DELAY,
+                    STARTING_STOPPED_ALLOWED,
+                    true,
+                )
                 .ready
             {
                 return Err("AIO did not reach a healthy idle state".to_owned());

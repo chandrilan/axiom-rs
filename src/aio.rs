@@ -26,7 +26,7 @@ const OCC_LIMIT: Duration = Duration::from_secs(30);
 
 /// Seconds after which a long wait is mentioned, and the gap between notes.
 const WAIT_NOTE_AFTER: Duration = Duration::from_secs(30);
-const WAIT_NOTE_EVERY: Duration = Duration::from_mins(5);
+const WAIT_NOTE_EVERY: Duration = Duration::from_mins(1);
 
 /// The classified state of AIO.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -616,10 +616,10 @@ impl Wait<'_> {
         stopped_allowed: u32,
         patient: bool,
     ) -> Result<Waited> {
-        if !(1..=120).contains(&attempts) {
+        if !(1..=720).contains(&attempts) {
             self.logger
-                .warn("AIO wait attempts must be between 1 and 120.");
-            return Err(Error::usage("AIO wait attempts must be between 1 and 120."));
+                .warn("AIO wait attempts must be between 1 and 720.");
+            return Err(Error::usage("AIO wait attempts must be between 1 and 720."));
         }
         if delay > Duration::from_mins(5) {
             self.logger

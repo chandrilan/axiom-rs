@@ -22,7 +22,7 @@ use std::sync::OnceLock;
 use std::time::Duration;
 
 /// The Nextcloud container may not run yet for a minute.
-const SETTLE_STOPPED_ALLOWED: u32 = 6;
+const SETTLE_STOPPED_ALLOWED: u32 = 36;
 
 fn version_pattern() -> &'static Regex {
     static PATTERN: OnceLock<Regex> = OnceLock::new();

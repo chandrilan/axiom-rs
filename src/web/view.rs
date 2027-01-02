@@ -948,7 +948,7 @@ pub fn build(
         "jobs": super::own::jobs(env, store)?,
         "own": super::own::read(env),
         // Until the stream is there, and without it once a minute.
-        "live": super::feed::Watch::default().look(env.paths, env.now),
+        "live": super::feed::Watch::default().look(env.paths, env.history, env.now),
         "versions": timed(lap, "versions", versions(env, store)?),
         "journal": journal(env),
         "traffic": timed(lap, "traffic", traffic(env, store, seen)?),

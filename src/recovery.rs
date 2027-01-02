@@ -41,8 +41,8 @@ enum Budget {
     /// The counter cannot be read or written: the reason.
     Damaged(String),
 }
-const AIO_SETTLE_ATTEMPTS: u32 = 10;
-const AIO_SETTLE_DELAY: Duration = Duration::from_secs(30);
+const AIO_SETTLE_ATTEMPTS: u32 = 60;
+const AIO_SETTLE_DELAY: Duration = Duration::from_secs(5);
 const STORAGE_PROBE: Duration = Duration::from_secs(30);
 /// A wait is mentioned after this long, then every five minutes.
 const NOTE_AFTER: i64 = 30;

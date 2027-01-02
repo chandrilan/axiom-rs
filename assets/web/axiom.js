@@ -81,7 +81,10 @@ const planned = () => {
   return AX.nightSteps.filter(n => full.includes(n) && (n !== 'aio-backup' || recent.includes(n)));
 };
 // Recorded phases, and the one the run is in now.
-const phases = () => [...(D().phases || []), ...(S?.phase ? [[S.phase[1], S.phase[0]]] : [])].sort((a, b) => a[0] - b[0]);
+const phases = () => {
+  const now = S?.phases || [], from = now[0]?.[0] ?? Infinity;
+  return [...(D().phases || []).filter(p => p[0] < from), ...now];
+};
 // V-569: the usual time of a part, from the nights that have it.
 const usualPart = name => {
   const of = name === 'apt' || name === 'containers' ? 'updates' : 'backup';
@@ -133,10 +136,10 @@ const run = () => {
   if (job) {
     const steps = stepsOf(job), left = j ? rest(j, steps) : null, bad = steps.filter(x => x.code);
     text('runh', j ? tr(TITLE[j.name] || '{0} is running').replace('{0}', j.name) : tr(e.code ? '{0} has failed' : '{0} is through').replace('{0}', tr(e.name === 'nightly' ? 'The night' : e.name)));
-    const cur = steps.find(x => x.a && !x.b), phase = S.phase && PHASE[S.phase[0]];
+    const cur = steps.find(x => x.a && !x.b), phase = S.phase && PHASE[S.phase];
     text('runs', j ? [tr`for ${span(now() - j.start)}`, phase && tr(phase), left !== null && (left > 0 ? tr`by the usual times done at about ${clock(now() + left)}` : tr('longer than usual'))].filter(Boolean).join(', ')
       : [tr`${clock(e.start)} to ${clock(e.end)}, ${span(e.end - e.start)}`, bad.length ? tr`failed: ${bad.map(x => tr(STEPS[x.name] || x.name)).join(', ')}` : ''].filter(Boolean).join(', '));
-    put('runsteps', steps.map(x => { const t = x.a ? (x.b || (j ? now() : x.a)) - x.a : 0, u = x.usual, part = x.b ? 1 : x.a && u ? Math.min(.97, t / u) : 0; return h('li', { class: x.code ? 'bad' : x.b ? 'done' : x.a ? 'live' : 'wait' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, part > 0 && h('i', { css: { left: 0, width: part * 100 + '%' } })), h('span', {}, x.code ? tr('failed') : x.a ? span(t) : ''), h('small', {}, u === null ? '' : tr`usual ${long(u)}`)) }));
+    put('runsteps', steps.map(x => { const t = x.a ? (x.b || (j ? now() : x.a)) - x.a : 0, u = x.usual, part = x.b ? 1 : !x.a ? 0 : u ? Math.max(.03, Math.min(.97, t / u)) : 1; return h('li', { class: x.code ? 'bad' : x.b ? 'done' : x.a ? 'live' : 'wait' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, part > 0 && h('i', { css: { left: 0, width: part * 100 + '%', animationDelay: -(Date.now() % 1600) + 'ms' } })), h('span', {}, x.code ? tr('failed') : [x.a ? span(t) : '', !x.b && u ? '~' + long(u) : ''].filter(Boolean).join(' / ')), h('small', {}, u === null ? '' : tr`usual ${long(u)}`)) }));
     const B = j && S.borg, r = rate(1), w = rate(2);
     put('runfacts', B && [[size(B[0]), 'read'], r !== null && [size(r) + '/s', 'reads now'], [size(B[1]), 'written'], w !== null && [size(w) + '/s', 'writes now']].filter(Boolean).map(([a, b]) => h('div', {}, h('b', {}, a), h('span', {}, b))), j && S.away.length > 0 && h('div', {}, h('b', {}, num(S.away.length)), h('span', { title: S.away.map(nice).join(', ') }, 'services away')));
     text('runaway', j && S.away.length ? tr`Away at the moment: ${S.away.map(nice).join(', ')}.` : '');
