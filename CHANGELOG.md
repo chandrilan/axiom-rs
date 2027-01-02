@@ -5,12 +5,13 @@ Every version has the same sections: "Before the update" (what to do), "New", "C
 ## Unreleased
 
 ### Changed
+- **Web:** under "Backup", the copies are shown once per archive instead of one row per service: the chain Original, Borg, Pi with size, new data and time to read back, and the services it holds; below, how long each service was away last night against what is usual, and what it holds on the disk (V-786).
 - **Web:** in the card of a running night "Services offline" lasts from the first stop to the last start, and durations show seconds from 10 minutes on too (V-749, V-754).
 - **Web:** in the card of a running night the running bar pulses, and running and waiting steps show their usual time, on a phone too.
 - **Nextcloud:** AXIOM looks every 5 s instead of every 30 s whether AIO is ready, with the same longest wait; the progress note comes every minute instead of every 5.
 
 ### Fixed
-- **Web:** under the copies, the line that does not hold Nextcloud is called "All others together", a note says why only two lines show sizes, and what is not new in the last fetch of the Pi is named as an assumption.
+- **Web:** what is not new in the last fetch of the Pi is named as an assumption.
 - **Nightly:** the restart no longer leaves its step recorded as failed with status 143.
 - **Web:** the card of a running night showed "Services offline 0 s" and no running bar: the live state gave the start of the backup as the start of its current phase; the running bar now also pulses.
 

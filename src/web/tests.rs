@@ -812,7 +812,19 @@ fn the_page_for_the_browser() {
     b.write("proc/uptime", "432000.0 1.0\n");
     b.write(
         "etc/axiom/services.toml",
-        "[[service]]\nname = \"matrix\"\ncompose = \"/opt/docker/matrix/docker-compose.yml\"\npaths = [\"/opt/docker/matrix\"]\n",
+        "[[service]]\nname = \"matrix\"\ncompose = \"/opt/docker/matrix/docker-compose.yml\"\npaths = [\"/opt/docker/matrix\"]\n[[service]]\nname = \"blog\"\ncompose = \"/opt/docker/blog/docker-compose.yml\"\npaths = [\"/opt/docker/blog\"]\n",
+    );
+    // V-786: two services in the one archive, so that the copies are drawn.
+    b.write("etc/axiom/config.toml", "HOSTNAME = \"srv\"\n");
+    b.write(
+        "var/lib/axiom/last-successful-aio-backup",
+        &format!("timestamp={}\n", now - 8 * 3600),
+    );
+    b.write("opt/docker/matrix/data", "x");
+    b.write("opt/docker/blog/data", "x");
+    b.write(
+        "var/lib/axiom/last-backup-archives",
+        &format!("format=1\nblog\t{0}\nmatrix\t{0}\n", now - 8 * 3600),
     );
     let sources = [
         ("192.0.2.7", "/", 200, FIREFOX),
@@ -869,6 +881,9 @@ fn the_page_for_the_browser() {
         let mut fields = vec![("n", json!(""))];
         fields.extend(sizes.map(|(k, v)| (k, json!(v + night * 1000))));
         note(start + 850, "arc", &fields);
+        // Nextcloud AIO has an archive of its own (V-786).
+        fields[0] = ("n", json!(crate::aio::control::PROJECT));
+        note(start + 900, "arc", &fields);
         note(at + 300, "offg", &[("st", json!("ok"))]);
         note(at + 900, "pip", &[("st", json!("ok"))]);
         note(
