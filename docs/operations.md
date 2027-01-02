@@ -397,6 +397,7 @@ Known, not solved, and accepted for now.
 
 ## Common problems
 
+- **The card after the planned restart says "Reboot failed (status 143)" (up to 0.70.2):** the restart had worked; fixed.
 - **The card of the running night says "Services offline 0 s" and no bar runs (up to 0.70.2):** only the display; fixed. The log of the night and "Services offline" under "Backup" have the real times.
 - **`axiom status` says "services running in …: unknown" for every project (up to 0.69.0):** the shell stood in a folder that is gone; `cd /` and ask again. Since then AXIOM leaves such a folder by itself and names the reason.
 - **A dismissed finding stayed under "monitor-open-problems" although it was over (up to 0.69.0):** fixed; the next monitor run closes it. Until then `axiom monitor unmute KEY` makes the same problem heard again.

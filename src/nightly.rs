@@ -443,8 +443,17 @@ impl Nightly<'_> {
                 self.logger.ui_epoch_ms().to_string(),
             ));
         }
-        let status = self.steps.run(args, &env, limit);
+        let mut status = self.steps.run(args, &env, limit);
         let seconds = self.since(started);
+        // The restart it asked for stopped the step itself: done, before the
+        // history and the log say otherwise (V-715, 2027-01-02).
+        if name == "reboot"
+            && status == 128 + signal_hook::consts::SIGTERM
+            && self.reboot_requested(started)
+        {
+            self.logger.info("The restart ended the step: done.");
+            status = 0;
+        }
         if status != 0
             && let Some(limit) = limit
             && seconds >= limit.as_secs()
@@ -887,14 +896,6 @@ impl Nightly<'_> {
                     &reboot_env,
                     def.limit,
                 );
-                // The restart it asked for stopped the step itself.
-                if let Some(last) = results.last_mut()
-                    && last.status == 128 + signal_hook::consts::SIGTERM
-                    && self.reboot_requested(reboot_from)
-                {
-                    self.logger.info("The restart ended the step: done.");
-                    last.status = 0;
-                }
                 continue;
             }
             self.step(

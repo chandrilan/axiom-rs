@@ -6,7 +6,8 @@
 //! replaces the one before. The files are gone after a restart.
 //!
 //! Lines: `<time> <LEVEL> <text>`; marks: `#run <time> <pid> <run>`,
-//! `#step <time> <name>`, `#phase <time> <name>`, `#done <time> <code>` (of the step), `#end <time>
+//! `#step <time> <name>`, `#phase <time> <name>`,
+//! `#svc <time> stop|start`, `#done <time> <code>` (of the step), `#end <time>
 //! <code>` (of the job). Best effort: nothing here changes a run.
 
 use crate::paths::Paths;
@@ -231,6 +232,14 @@ pub fn phase(now: i64, name: &str) {
     }
 }
 
+/// Marks that a service went away (`stop`) or is back (`start`).
+pub fn moved(now: i64, what: &str) {
+    let Some(out) = OUT.get() else { return };
+    if let Ok(mut file) = out.file.lock() {
+        let _ = file.write_all(format!("#svc {now} {what}\n").as_bytes());
+    }
+}
+
 /// Writes one text, already redacted.
 pub fn say(level: &str, text: &str) {
     let Some(out) = OUT.get() else { return };
@@ -298,6 +307,8 @@ pub struct Run {
     pub steps: Vec<StepSeen>,
     /// Each phase entered, with its moment.
     pub phases: Vec<(i64, String)>,
+    /// Each time a service went away or came back.
+    pub stops: Vec<(i64, String)>,
 }
 
 impl Run {
@@ -323,6 +334,7 @@ impl Run {
                 };
             }
             "phase" => self.phases.push((time, last.to_owned())),
+            "svc" => self.stops.push((time, last.to_owned())),
             "step" => self.steps.push((last.to_owned(), time, None, None)),
             "done" => {
                 if let Some(step) = self.steps.last_mut() {

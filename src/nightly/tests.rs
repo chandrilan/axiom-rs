@@ -644,6 +644,17 @@ fn a_reboot_step_that_its_own_restart_stops_is_done() {
     };
     assert_eq!(nightly.run().unwrap(), Status::RebootPending);
     assert!(rig.bench.notify.sent().iter().all(|m| !m.0.is_alert()));
+    // 2027-01-02: the card after the restart reads the history, which kept 143.
+    let history = rig
+        .bench
+        .history
+        .events(&crate::history::Query::default())
+        .unwrap();
+    let reboot = history
+        .iter()
+        .find(|e| e.kind == "step" && e.data["s"] == "reboot")
+        .unwrap();
+    assert_eq!(reboot.data["st"], 0);
 }
 
 #[test]

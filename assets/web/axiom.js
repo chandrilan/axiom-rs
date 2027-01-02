@@ -52,7 +52,7 @@ const sec = t => new Date(t * 1000).toLocaleTimeString('de-DE');
 const add = (t, anew) => {
   if (!lines) return; const low = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
   if (anew) lines.replaceChildren();
-  lines.append(...t.split('\n').filter(l => l && !l.startsWith('#phase ')).slice(-1500).map(line)); while (lines.childElementCount > 1500) lines.firstChild.remove();
+  lines.append(...t.split('\n').filter(l => l && !/^#(phase|svc) /.test(l)).slice(-1500).map(line)); while (lines.childElementCount > 1500) lines.firstChild.remove();
   if (low || anew) lines.scrollTop = lines.scrollHeight;
 };
 const deaf = () => { ear?.close(); ear = null; heard = ''; lines = null };
@@ -85,15 +85,36 @@ const phases = () => {
   const now = S?.phases || [], from = now[0]?.[0] ?? Infinity;
   return [...(D().phases || []).filter(p => p[0] < from), ...now];
 };
+// When services went away and came back, recorded and in the run now.
+const stops = () => {
+  const now = S?.stops || [], from = now[0]?.[0] ?? Infinity;
+  return [...(D().stops || []).filter(p => p[0] < from), ...now];
+};
+// V-749: "Services offline" lasts from the first stop to the last start.
+const away = (from, to) => {
+  const l = stops().filter(x => x[0] >= from && x[0] <= to);
+  return [l.find(x => x[1] === 'stop')?.[0], l.filter(x => x[1] === 'start').at(-1)?.[0]];
+};
+const measured = (p, x) => {
+  if (p.name !== 'offline' || p.a === undefined) return p;
+  const [a, b] = away(x.a, p.b ?? Infinity);
+  // Still before the first stop: it waits.
+  if (a === undefined) return p.b ? p : { ...p, a: undefined };
+  return p.b && b > a ? { ...p, a, b } : { ...p, a };
+};
 // V-569: the usual time of a part, from the nights that have it.
 const usualPart = name => {
+  if (name === 'offline') {
+    const v = D().nights.filter(n => n[1] === 'backup' && !n[2]).map(n => away(n[3], n[4])).filter(([a, b]) => b > a).slice(-10).map(([a, b]) => b - a);
+    return v.length ? middle(v) : null;
+  }
   const of = name === 'apt' || name === 'containers' ? 'updates' : 'backup';
   const v = D().nights.filter(n => n[1] === of && !n[2]).flatMap(n => AX.split({ name: of, a: n[3], b: n[4] }, (D().phases || []).filter(p => p[0] >= n[3] && p[0] <= n[4])).filter(p => p.name === name && (D().phases || []).some(q => q[0] >= n[3] && q[0] <= n[4]))).slice(-10).map(p => p.b - p.a);
   return v.length ? middle(v) : null;
 };
 const parted = x => {
   if (x.name !== 'backup' && x.name !== 'updates') return [x];
-  const list = AX.split(x, phases()).map(p => ({ ...p, usual: usualPart(p.name) }));
+  const list = AX.split(x, phases()).map(p => ({ ...measured(p, x), usual: usualPart(p.name) }));
   // What is still to come stands below what was reached.
   if (!x.b) for (const name of x.name === 'backup' ? ['offline', 'nextcloud', 'borg'] : ['apt', 'containers']) {
     const usual = usualPart(name);
@@ -101,6 +122,8 @@ const parted = x => {
   }
   return list.sort((a, b) => AX.PARTS.indexOf(a.name) - AX.PARTS.indexOf(b.name));
 };
+// V-754: in the card the seconds run at any length.
+const exact = x => x < 600 ? span(x) : x < 3600 ? tr`${Math.floor(x / 60)} min ${Math.floor(x % 60)} s` : span(x) + ' ' + tr`${Math.floor(x % 60)} s`;
 const big = () => { const J = S?.jobs || [], live = J.filter(j => j.live && BIG.test(j.name)); return live.find(j => j.name === 'nightly') || live.sort((a, b) => a.start - b.start)[0] || null };
 const ended = () => { const j = (S?.jobs || []).filter(j => j.end && BIG.test(j.name) && now() - j.end < 7200 && j.end - j.start > 60).sort((a, b) => b.end - a.end)[0]; return j && seen !== j.name + j.start ? j : null };
 let seen = ''; try { seen = localStorage.getItem('axiom-seen') || '' } catch { /* only for this visit */ }
@@ -129,7 +152,7 @@ const run = () => {
     const night = last && boot - last[4] < 3600 ? D().nights.filter(n => n[0] === last[0]).map(([, name, code, a, b]) => [name, a, b, code]) : [];
     text('runh', tr(missing.length ? 'Coming back after the restart' : 'Back after the restart'));
     text('runs', [tr`Restarted at ${clock(boot)}`, night.length ? tr('The night before it:') : ''].filter(Boolean).join('. '));
-    put('runsteps', night.length ? stepsOf({ name: 'nightly', steps: night }).map(x => h('li', { class: x.code ? 'bad' : 'done' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, h('i', { css: { left: 0, width: '100%' } })), h('span', {}, x.code ? tr('failed') : x.a && x.b ? span(x.b - x.a) : ''), h('small', {}, ''))) : []);
+    put('runsteps', night.length ? stepsOf({ name: 'nightly', steps: night }).map(x => h('li', { class: x.code ? 'bad' : 'done' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, h('i', { css: { left: 0, width: '100%' } })), h('span', {}, x.code ? tr('failed') : x.a && x.b ? exact(x.b - x.a) : ''), h('small', {}, ''))) : []);
     put('runfacts'); text('runaway', missing.length ? tr`Not running yet: ${missing.join(', ')}.` : tr('Every service runs.'));
     $('runclose').hidden = false; $('runclose').dataset.seen = 'boot' + boot;
   }
@@ -137,9 +160,9 @@ const run = () => {
     const steps = stepsOf(job), left = j ? rest(j, steps) : null, bad = steps.filter(x => x.code);
     text('runh', j ? tr(TITLE[j.name] || '{0} is running').replace('{0}', j.name) : tr(e.code ? '{0} has failed' : '{0} is through').replace('{0}', tr(e.name === 'nightly' ? 'The night' : e.name)));
     const cur = steps.find(x => x.a && !x.b), phase = S.phase && PHASE[S.phase];
-    text('runs', j ? [tr`for ${span(now() - j.start)}`, phase && tr(phase), left !== null && (left > 0 ? tr`by the usual times done at about ${clock(now() + left)}` : tr('longer than usual'))].filter(Boolean).join(', ')
-      : [tr`${clock(e.start)} to ${clock(e.end)}, ${span(e.end - e.start)}`, bad.length ? tr`failed: ${bad.map(x => tr(STEPS[x.name] || x.name)).join(', ')}` : ''].filter(Boolean).join(', '));
-    put('runsteps', steps.map(x => { const t = x.a ? (x.b || (j ? now() : x.a)) - x.a : 0, u = x.usual, part = x.b ? 1 : !x.a ? 0 : u ? Math.max(.03, Math.min(.97, t / u)) : 1; return h('li', { class: x.code ? 'bad' : x.b ? 'done' : x.a ? 'live' : 'wait' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, part > 0 && h('i', { css: { left: 0, width: part * 100 + '%', animationDelay: -(Date.now() % 1600) + 'ms' } })), h('span', {}, x.code ? tr('failed') : [x.a ? span(t) : '', !x.b && u ? '~' + long(u) : ''].filter(Boolean).join(' / ')), h('small', {}, u === null ? '' : tr`usual ${long(u)}`)) }));
+    text('runs', j ? [tr`for ${exact(now() - j.start)}`, phase && tr(phase), left !== null && (left > 0 ? tr`by the usual times done at about ${clock(now() + left)}` : tr('longer than usual'))].filter(Boolean).join(', ')
+      : [tr`${clock(e.start)} to ${clock(e.end)}, ${exact(e.end - e.start)}`, bad.length ? tr`failed: ${bad.map(x => tr(STEPS[x.name] || x.name)).join(', ')}` : ''].filter(Boolean).join(', '));
+    put('runsteps', steps.map(x => { const t = x.a ? (x.b || (j ? now() : x.a)) - x.a : 0, u = x.usual, part = x.b ? 1 : !x.a ? 0 : u ? Math.max(.03, Math.min(.97, t / u)) : 1; return h('li', { class: x.code ? 'bad' : x.b ? 'done' : x.a ? 'live' : 'wait' }, h('span', {}, STEPS[x.name] || x.name), h('div', { class: 'track' }, part > 0 && h('i', { css: { left: 0, width: part * 100 + '%', animationDelay: -(Date.now() % 1600) + 'ms' } })), h('span', {}, x.code ? tr('failed') : [x.a ? exact(t) : '', !x.b && u ? '~' + long(u) : ''].filter(Boolean).join(' / ')), h('small', {}, u === null ? '' : tr`usual ${long(u)}`)) }));
     const B = j && S.borg, r = rate(1), w = rate(2);
     put('runfacts', B && [[size(B[0]), 'read'], r !== null && [size(r) + '/s', 'reads now'], [size(B[1]), 'written'], w !== null && [size(w) + '/s', 'writes now']].filter(Boolean).map(([a, b]) => h('div', {}, h('b', {}, a), h('span', {}, b))), j && S.away.length > 0 && h('div', {}, h('b', {}, num(S.away.length)), h('span', { title: S.away.map(nice).join(', ') }, 'services away')));
     text('runaway', j && S.away.length ? tr`Away at the moment: ${S.away.map(nice).join(', ')}.` : '');

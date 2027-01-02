@@ -114,6 +114,8 @@ pub(crate) fn note_moved(env: &Env<'_>, now: i64, project: &str, what: &str) {
     } else {
         crate::maintenance::uncover(env, &projects);
     }
+    // For the card of the running night, which has no archive.
+    crate::output::moved(now, what);
     if let Some(history) = env.history {
         history.record(
             env.logger,

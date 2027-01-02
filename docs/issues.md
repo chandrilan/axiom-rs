@@ -4,7 +4,7 @@ Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem
 
 | ID | Seen | Problem | Cause | State |
 |----|------|---------|-------|-------|
-| I-1 | 2027-01-02 | Card after the restart: "Reboot failed (status 143)". | The restart ends its own step (SIGTERM). V-715 corrects the status for the report only; the history event and the log keep 143. | open |
+| I-1 | 2027-01-02 | Card after the restart: "Reboot failed (status 143)". | The restart ends its own step (SIGTERM). V-715 corrects the status for the report only; the history event and the log keep 143. | fixed on `main`, not released |
 | I-2 | 2027-01-02 | Card of the running night: "Services offline 0 s", running steps look finished and their times stand still. | The live state gave the start of the run as the start of the current phase. | fixed on `main`, not released, not seen in a browser |
 | I-3 | 2027-01-02 | Minutes without a log line look like a hang. | `borg create --json` prints at the end; the wait for AIO noted every 5 minutes. | AIO fixed on `main`; Borg: V-747 |
-| I-4 | 2027-01-02 | Live "Services offline" is longer than the real standstill. | Counted from the start of the backup, not from the first stop. | V-749 |
+| I-4 | 2027-01-02 | Live "Services offline" is longer than the real standstill. | Counted from the start of the backup, not from the first stop. | fixed on `main`, not released, not seen in a browser |

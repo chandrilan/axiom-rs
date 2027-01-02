@@ -312,12 +312,8 @@ impl Watch {
         let running = marker.filter(|m| proc_dir.join(m.pid.to_string()).exists());
         // Each phase with the moment it began: the page loaded its data maybe
         // before the run, and the marker only knows when the run started.
-        let mut phases: Vec<&(i64, String)> = runs
-            .values()
-            .filter(|run| alive(run))
-            .flat_map(|run| &run.phases)
-            .collect();
-        phases.sort();
+        let phases = of_the_live(&runs, alive, |run| &run.phases);
+        let stops = of_the_live(&runs, alive, |run| &run.stops);
         let running = running.map(|m| m.phase);
         // Looking through all processes costs; only when there is a reason.
         let repository = held
@@ -369,10 +365,25 @@ impl Watch {
             None
         };
         json!({
-            "jobs": jobs, "phase": running, "phases": phases, "locks": locks, "waits": waits,
+            "jobs": jobs, "phase": running, "phases": phases, "stops": stops, "locks": locks, "waits": waits,
             "borg": borg, "fetch": fetch, "away": crate::services::away(paths),
         })
     }
+}
+
+/// These marks of all runs at work, in the order of their times.
+fn of_the_live<'a>(
+    runs: &'a BTreeMap<String, Run>,
+    alive: impl Fn(&Run) -> bool,
+    marks: impl Fn(&'a Run) -> &'a Vec<(i64, String)>,
+) -> Vec<&'a (i64, String)> {
+    let mut all: Vec<_> = runs
+        .values()
+        .filter(|run| alive(run))
+        .flat_map(marks)
+        .collect();
+    all.sort();
+    all
 }
 
 /// Bytes read and written since the start of each of these disks.
@@ -762,7 +773,7 @@ mod tests {
         );
         b.write(
             "run/axiom/output/nightly",
-            "#run 100 42\n#step 100 backup\n#phase 105 stopping-services\n#phase 270 aio-update\n",
+            "#run 100 42\n#step 100 backup\n#phase 105 stopping-services\n#svc 106 stop\n#svc 260 start\n#phase 270 aio-update\n",
         );
         let seen = Watch::default().look(&b.paths, 300);
         assert_eq!(seen["phase"], "aio-update");
@@ -770,6 +781,7 @@ mod tests {
             seen["phases"],
             json!([[105, "stopping-services"], [270, "aio-update"]])
         );
+        assert_eq!(seen["stops"], json!([[106, "stop"], [260, "start"]]));
     }
 
     #[test]
