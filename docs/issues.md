@@ -1,6 +1,6 @@
 # Issues
 
-Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem is written down and pushed here first, before it is worked on (operator 2027-01-02). An entry is deleted when its fix is released. The next free ID is I-16.
+Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem is written down and pushed here first, before it is worked on (operator 2027-01-02). An entry is deleted when its fix is released. The next free ID is I-17.
 
 | ID | Seen | Problem | Cause | State |
 |----|------|---------|-------|-------|
@@ -11,3 +11,4 @@ Problems seen in use. Proposals and wishes stay in `proposals.md`. A new problem
 | I-13 | 2027-01-02 | "Away last night" shows 5 min instead of the usual 2 min after a night with a restart, marked as long. | The list adds up every standstill of the night, the backup's and the restart's. | fixed on `main`, not released |
 | I-14 | 2027-01-02 | Backup view: "The last fetch of the Pi moved 386 B … probably mostly data that compact wrote" after a night with a real fetch of 20 min. | Only the last session counts, here one of 1 s with nothing new; the guess is shown for any amount. | fixed on `main`, not released |
 | I-15 | 2027-01-02 | Resources, newest point: every opened row says "No programs were noted for this time." | The programs of that minute were not there yet. | fixed on `main`, not released |
+| I-16 | 2027-01-02 | Phone, Resources, details of memory, range 1 min, scrolled down so that two charts fill the screen: the page jerks a little up and down again and again. Further up it stands still. Other views and ranges not tried. | Not known yet. | open |
