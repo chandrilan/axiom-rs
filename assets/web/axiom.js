@@ -52,7 +52,7 @@ const sec = t => new Date(t * 1000).toLocaleTimeString('de-DE');
 const add = (t, anew) => {
   if (!lines) return; const low = lines.scrollHeight - lines.scrollTop - lines.clientHeight < 40;
   if (anew) lines.replaceChildren();
-  lines.append(...t.split('\n').filter(Boolean).slice(-1500).map(line)); while (lines.childElementCount > 1500) lines.firstChild.remove();
+  lines.append(...t.split('\n').filter(l => l && !l.startsWith('#phase ')).slice(-1500).map(line)); while (lines.childElementCount > 1500) lines.firstChild.remove();
   if (low || anew) lines.scrollTop = lines.scrollHeight;
 };
 const deaf = () => { ear?.close(); ear = null; heard = ''; lines = null };

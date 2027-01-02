@@ -12,7 +12,6 @@ use super::store::Request;
 use super::{Env, Settings};
 use crate::error::Result;
 use crate::fsutil;
-use crate::history::{History, Query};
 use crate::output::Run;
 use crate::paths::Paths;
 use serde::{Deserialize, Serialize};
@@ -267,7 +266,7 @@ pub struct Watch {
 impl Watch {
     /// What AXIOM does at this moment. The numbers of bytes only grow; the
     /// page makes the rate of them.
-    pub fn look(&mut self, paths: &Paths, history: Option<&History>, now: i64) -> Value {
+    pub fn look(&mut self, paths: &Paths, now: i64) -> Value {
         let proc_dir = paths.proc_dir();
         let lock_dir = paths.lock_dir();
         let runs = self.outputs.read(paths);
@@ -311,11 +310,14 @@ impl Watch {
             .ok()
             .flatten();
         let running = marker.filter(|m| proc_dir.join(m.pid.to_string()).exists());
-        let phases = running
-            .as_ref()
-            .zip(history)
-            .map(|(m, history)| phases_since(history, m.started_at))
-            .unwrap_or_default();
+        // Each phase with the moment it began: the page loaded its data maybe
+        // before the run, and the marker only knows when the run started.
+        let mut phases: Vec<&(i64, String)> = runs
+            .values()
+            .filter(|run| alive(run))
+            .flat_map(|run| &run.phases)
+            .collect();
+        phases.sort();
         let running = running.map(|m| m.phase);
         // Looking through all processes costs; only when there is a reason.
         let repository = held
@@ -371,21 +373,6 @@ impl Watch {
             "borg": borg, "fetch": fetch, "away": crate::services::away(paths),
         })
     }
-}
-
-/// Each phase since `start` with the moment it began: the page loaded its
-/// data maybe before the run, and the marker only knows when the run started.
-fn phases_since(history: &History, start: i64) -> Vec<Value> {
-    let query = Query {
-        kind: Some("phase".to_owned()),
-        since: Some(start),
-        until: None,
-    };
-    let events = history.events(&query).unwrap_or_default();
-    events
-        .iter()
-        .filter_map(|e| Some(json!([e.time, e.data.get("p")?])))
-        .collect()
 }
 
 /// Bytes read and written since the start of each of these disks.
@@ -583,7 +570,7 @@ impl Feed {
         if watched && let Some(hour) = self.seconds.due(env.now) {
             kept = kept.and(publish(&dir.join("seconds"), &hour));
         }
-        let mut state = self.watch.look(env.paths, env.history, env.now);
+        let mut state = self.watch.look(env.paths, env.now);
         if !self.seconds.newest.is_empty() {
             state["sec"] = json!(self.seconds.newest);
         }
@@ -712,7 +699,7 @@ mod tests {
         b.write("proc/42/cmdline", "/usr/local/bin/axiom\0backup\0run\0");
         b.write("run/axiom/locks/repo-demand/42-aio-borg", "");
         b.write("run/axiom/locks/repo-demand/43-aio-borg", "");
-        let seen = Watch::default().look(&b.paths, None, 200);
+        let seen = Watch::default().look(&b.paths, 200);
         assert_eq!(
             seen["locks"],
             json!([["maintenance", "axiom backup run", true, 100]])
@@ -747,7 +734,7 @@ mod tests {
             "/srv/blog/compose.yaml\tweb\tstopped\n/srv/chat/compose.yaml\tapp\tstarted\n",
         );
         let mut watch = Watch::default();
-        let seen = watch.look(&b.paths, None, 200);
+        let seen = watch.look(&b.paths, 200);
         assert_eq!(seen["jobs"][0]["name"], "nightly");
         assert_eq!(seen["jobs"][0]["live"], true);
         assert_eq!(
@@ -759,29 +746,25 @@ mod tests {
         assert_eq!(seen["away"], json!(["blog"]));
         // The file began anew because it was too long: the steps stay known.
         b.write("run/axiom/output/nightly", "300 INFO …\n#done 310 0\n");
-        let seen = watch.look(&b.paths, None, 320);
+        let seen = watch.look(&b.paths, 320);
         assert_eq!(seen["jobs"][0]["steps"][1], json!(["backup", 111, 310, 0]));
     }
 
     #[test]
     fn a_phase_of_a_running_run_comes_with_its_own_time() {
+        // 2027-01-02: the card got the start of the run as the start of its
+        // phase and showed "Services offline 0 s".
         let b = Bench::new();
         b.write("proc/42/comm", "axiom");
         b.write(
             "var/lib/axiom/active-run",
             "format = 1\nrun_id = \"r\"\nboot_id = \"x\"\npid = 42\nstarted_at = 100\nphase = \"aio-update\"\nstatus = \"running\"\n",
         );
-        let history = History::open(&b.paths.state_dir().join("phases.db")).unwrap();
-        for (time, name) in [
-            (50, "sync"),
-            (105, "stopping-services"),
-            (270, "aio-update"),
-        ] {
-            history
-                .try_record(time, "phase", None, &[("p", name.into())])
-                .unwrap();
-        }
-        let seen = Watch::default().look(&b.paths, Some(&history), 300);
+        b.write(
+            "run/axiom/output/nightly",
+            "#run 100 42\n#step 100 backup\n#phase 105 stopping-services\n#phase 270 aio-update\n",
+        );
+        let seen = Watch::default().look(&b.paths, 300);
         assert_eq!(seen["phase"], "aio-update");
         assert_eq!(
             seen["phases"],
@@ -806,7 +789,7 @@ mod tests {
         fs::write(b.paths.backup_mount().join("aio/borg/data/1"), "0123456789").unwrap();
         // What does not belong to the export does not count.
         fs::write(b.paths.backup_mount().join("other"), "0123456789").unwrap();
-        let seen = Watch::default().look(&b.paths, None, 200);
+        let seen = Watch::default().look(&b.paths, 200);
         assert_eq!(seen["fetch"], json!([150, 40, 10]));
     }
 

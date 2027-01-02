@@ -22,6 +22,8 @@ pub use monthly::monthly;
 /// The phase a run enters (V-550): the cockpit shows from them what the steps
 /// of a night consist of.
 pub fn phase(env: &crate::job::Env<'_>, now: i64, name: &str) {
+    // The live view has no archive: it reads the moment from the output.
+    crate::output::phase(now, name);
     if let Some(history) = env.history {
         history.record(env.logger, now, "phase", None, &[("p", name.into())]);
     }
